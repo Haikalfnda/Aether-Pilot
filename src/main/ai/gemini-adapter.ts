@@ -9,27 +9,69 @@ import {
   type ProviderAdapter
 } from './adapter';
 
-interface InteractionResponse {
-  id?: string;
-  output_text?: string;
-  outputs?: Array<{
-    type?: string;
-    text?: string;
-  }>;
+interface InteractionContentPart {
+  type?: string;
+  text?: string;
 }
 
-function extractInteractionText(json: InteractionResponse): string {
+interface InteractionOutputItem {
+  type?: string;
+  text?: string;
+  content?: string | InteractionContentPart[];
+  parts?: InteractionContentPart[];
+}
+
+interface InteractionResponse {
+  id?: string;
+  status?: string;
+  output_text?: string;
+  outputs?: InteractionOutputItem[];
+  steps?: InteractionOutputItem[];
+}
+
+export function extractInteractionText(json: InteractionResponse): string {
   if (typeof json.output_text === 'string' && json.output_text.trim()) {
     return json.output_text.trim();
   }
-  if (Array.isArray(json.outputs)) {
-    return json.outputs
-      .filter((o) => o.type === 'text' || typeof o.text === 'string')
-      .map((o) => o.text || '')
-      .join('\n')
-      .trim();
+
+  const chunks: string[] = [];
+  const items = [
+    ...(Array.isArray(json.outputs) ? json.outputs : []),
+    ...(Array.isArray(json.steps) ? json.steps : [])
+  ];
+
+  for (const item of items) {
+    if (!item || typeof item !== 'object') continue;
+    if (item.type === 'thought') continue;
+
+    if (typeof item.text === 'string' && item.text.trim()) {
+      chunks.push(item.text);
+    }
+
+    if (typeof item.content === 'string' && item.content.trim()) {
+      chunks.push(item.content);
+    } else if (Array.isArray(item.content)) {
+      for (const part of item.content) {
+        if (!part || typeof part !== 'object') continue;
+        if (part.type === 'thought') continue;
+        if (typeof part.text === 'string' && part.text.trim()) {
+          chunks.push(part.text);
+        }
+      }
+    }
+
+    if (Array.isArray(item.parts)) {
+      for (const part of item.parts) {
+        if (!part || typeof part !== 'object') continue;
+        if (part.type === 'thought') continue;
+        if (typeof part.text === 'string' && part.text.trim()) {
+          chunks.push(part.text);
+        }
+      }
+    }
   }
-  return '';
+
+  return chunks.join('\n').trim();
 }
 
 /**

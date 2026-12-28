@@ -46,12 +46,22 @@ describe('2026 AI Provider Adapters', () => {
     expect(body.model).toBe('claude-sonnet-5-6');
   });
 
-  it('uses Google Gemini Interactions API (/v1beta/interactions) with x-goog-api-key header', async () => {
+  it('uses Google Gemini Interactions API (/v1beta/interactions) with nested model_output content blocks', async () => {
     const fetchMock = vi.fn().mockResolvedValue({
       ok: true,
       status: 200,
       text: async () =>
-        JSON.stringify({ id: 'int_123', outputs: [{ type: 'text', text: mockPlanJson }] })
+        JSON.stringify({
+          id: 'v1_int_123',
+          status: 'completed',
+          outputs: [
+            { type: 'thought', text: 'internal reasoning' },
+            {
+              type: 'model_output',
+              content: [{ type: 'text', text: mockPlanJson }]
+            }
+          ]
+        })
     });
     vi.stubGlobal('fetch', fetchMock);
 
@@ -76,12 +86,15 @@ describe('2026 AI Provider Adapters', () => {
     const body = JSON.parse(String(init.body)) as {
       model: string;
       input: Array<{ type: string }>;
+      generation_config?: { thinking_level?: string };
       temperature?: number;
     };
     expect(body.model).toBe('gemini-3.5-flash-lite');
+    expect(body.generation_config?.thinking_level).toBe('minimal');
     expect(body.temperature).toBeUndefined();
     expect(body.input.some((b) => b.type === 'image')).toBe(true);
     expect(result.action.type).toBe('done');
+    expect(result.interactionId).toBe('v1_int_123');
   });
 
   it('uses max_completion_tokens for OpenAI GPT-6 models and omits temperature', async () => {
