@@ -8,9 +8,20 @@ export interface DriverResult {
   error?: string;
 }
 
+export interface RawUIControl {
+  index: number;
+  role: string;
+  name: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
 export interface DesktopDriver extends EventEmitter {
   ensureStarted(): Promise<void>;
   getCursorPosition(): Promise<{ x: number; y: number }>;
+  scanControls?(selfPid: number): Promise<RawUIControl[]>;
   move(
     x: number,
     y: number,

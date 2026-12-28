@@ -6,10 +6,10 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { EventEmitter } from 'node:events';
 import { WIN32_WORKER_SCRIPT } from './win32-worker-script';
-import type { DesktopDriver, DriverResult } from './types';
+import type { DesktopDriver, DriverResult, RawUIControl } from './types';
 
 interface PendingRequest {
-  resolve: (value: DriverResult) => void;
+  resolve: (value: DriverResult & { controls?: RawUIControl[] }) => void;
   reject: (err: Error) => void;
   timer: NodeJS.Timeout;
 }
@@ -74,6 +74,7 @@ export class Win32DesktopDriver extends EventEmitter implements DesktopDriver {
             x?: number;
             y?: number;
             error?: string;
+            controls?: RawUIControl[];
           };
 
           if (msg.event === 'ready') {
@@ -97,7 +98,8 @@ export class Win32DesktopDriver extends EventEmitter implements DesktopDriver {
               takeover: Boolean(msg.takeover),
               x: msg.x,
               y: msg.y,
-              error: msg.error
+              error: msg.error,
+              controls: msg.controls
             });
           }
         } catch {
@@ -125,7 +127,10 @@ export class Win32DesktopDriver extends EventEmitter implements DesktopDriver {
     return this.readyPromise;
   }
 
-  private async send(payload: Record<string, unknown>, timeoutMs = 10000): Promise<DriverResult> {
+  private async send(
+    payload: Record<string, unknown>,
+    timeoutMs = 10000
+  ): Promise<DriverResult & { controls?: RawUIControl[] }> {
     await this.ensureStarted();
     if (!this.proc) {
       throw new Error('Win32 desktop driver is not running.');
@@ -133,7 +138,7 @@ export class Win32DesktopDriver extends EventEmitter implements DesktopDriver {
     const id = `req_${++this.reqCounter}`;
     const line = JSON.stringify({ ...payload, id }) + '\n';
 
-    return new Promise<DriverResult>((resolve, reject) => {
+    return new Promise<DriverResult & { controls?: RawUIControl[] }>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);
         reject(new Error(`Win32 desktop command "${String(payload.cmd)}" timed out.`));
@@ -142,6 +147,11 @@ export class Win32DesktopDriver extends EventEmitter implements DesktopDriver {
       this.pending.set(id, { resolve, reject, timer });
       this.proc!.stdin.write(line, 'utf8');
     });
+  }
+
+  async scanControls(selfPid: number): Promise<RawUIControl[]> {
+    const res = await this.send({ cmd: 'scan_controls', selfPid, maxControls: 45 }, 4000);
+    return Array.isArray(res.controls) ? res.controls : [];
   }
 
   async getCursorPosition(): Promise<{ x: number; y: number }> {

@@ -22,6 +22,9 @@ export interface ProviderDefinition {
   requiresApiKey: boolean;
   supportsNativeAudio?: boolean;
   supportsWhisperStt?: boolean;
+  supportsLiveConversation?: boolean;
+  defaultLiveModel?: string;
+  liveModels?: ModelOption[];
   sttModel?: string;
   apiKeyPlaceholder?: string;
   docsUrl?: string;
@@ -34,6 +37,7 @@ export interface ProviderUserConfig {
   apiKey?: string;
   baseUrl?: string;
   model?: string;
+  liveModel?: string;
   customHeaders?: Record<string, string>;
 }
 
@@ -42,9 +46,11 @@ export interface AppSettings {
   providers: Record<string, ProviderUserConfig>;
   mode: AgentMode;
   speed: ExecutionSpeed;
+  liveConversation: boolean;
   maxSteps: number;
   confirmSensitiveActions: boolean;
   detectMouseTakeover: boolean;
+  liveVision?: boolean;
   hideHudFromVision: boolean;
   voiceLanguage: string;
   hotkeyToggle: string;
@@ -197,6 +203,7 @@ export interface AgentRunState {
   providerId: string;
   model: string;
   steps: RunStep[];
+  awaitingReply?: boolean;
   pendingApproval?: PendingApproval;
   finalMessage?: string;
   errorMessage?: string;
@@ -284,4 +291,42 @@ export interface ConnectionTestResult {
 export interface AudioInputPayload {
   base64: string;
   mimeType: string;
+}
+
+export interface UIControlTarget {
+  index: number;
+  role: string;
+  name: string;
+  /** Normalized 0..1000 center X */
+  x: number;
+  /** Normalized 0..1000 center Y */
+  y: number;
+  /** Normalized 0..1000 width */
+  width: number;
+  /** Normalized 0..1000 height */
+  height: number;
+}
+
+export type LiveConnectionStatus =
+  | 'disconnected'
+  | 'connecting'
+  | 'listening'
+  | 'thinking'
+  | 'acting'
+  | 'error';
+
+export interface LiveSessionState {
+  status: LiveConnectionStatus;
+  providerId: string;
+  model: string;
+  sampleRate: number;
+  transcript: string;
+  reply: string;
+  error?: string;
+}
+
+export interface SavedWorkflow {
+  name: string;
+  steps: string[];
+  createdAt: number;
 }

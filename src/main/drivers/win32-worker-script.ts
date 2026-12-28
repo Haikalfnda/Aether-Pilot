@@ -11,8 +11,21 @@ $ErrorActionPreference = 'Stop'
 $csharp = @"
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Threading;
+using System.Windows;
+using System.Windows.Automation;
+
+public sealed class AetherUiaControl {
+    public int index;
+    public string role;
+    public string name;
+    public int x;
+    public int y;
+    public int width;
+    public int height;
+}
 
 public static class AetherWin32 {
     [StructLayout(LayoutKind.Sequential)]
@@ -84,6 +97,85 @@ public static class AetherWin32 {
 
     [DllImport("user32.dll")]
     private static extern bool SetProcessDpiAwarenessContext(IntPtr value);
+
+    [DllImport("user32.dll")]
+    public static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll")]
+    public static extern int GetWindowThreadProcessId(IntPtr hWnd, out int pid);
+
+    public static string MapRole(ControlType ct) {
+        if (ct == ControlType.Button) return "button";
+        if (ct == ControlType.Hyperlink) return "link";
+        if (ct == ControlType.CheckBox) return "checkbox";
+        if (ct == ControlType.TabItem) return "tab";
+        if (ct == ControlType.RadioButton) return "radio";
+        if (ct == ControlType.MenuItem) return "menuitem";
+        if (ct == ControlType.ListItem || ct == ControlType.TreeItem) return "listitem";
+        if (ct == ControlType.Edit || ct == ControlType.ComboBox) return "input";
+        return null;
+    }
+
+    public static List<AetherUiaControl> ScanForegroundControls(int selfPid, int maxControls, int timeoutMs) {
+        var result = new List<AetherUiaControl>();
+        try {
+            IntPtr hwnd = GetForegroundWindow();
+            if (hwnd == IntPtr.Zero) return result;
+            int ownerPid = 0;
+            GetWindowThreadProcessId(hwnd, out ownerPid);
+            if (ownerPid <= 0 || ownerPid == selfPid) return result;
+
+            var root = AutomationElement.FromHandle(hwnd);
+            if (root == null) return result;
+
+            var walker = TreeWalker.ControlViewWalker;
+            var queue = new Queue<AutomationElement>();
+            queue.Enqueue(root);
+            var sw = Stopwatch.StartNew();
+            int visited = 0;
+
+            while (queue.Count > 0 && result.Count < maxControls && visited < 420 && sw.ElapsedMilliseconds < timeoutMs) {
+                var el = queue.Dequeue();
+                visited++;
+                try {
+                    if (el != root) {
+                        var cur = el.Current;
+                        if (!cur.IsOffscreen && cur.IsEnabled && !cur.IsPassword) {
+                            string role = MapRole(cur.ControlType);
+                            if (role != null) {
+                                Rect r = cur.BoundingRectangle;
+                                if (!r.IsEmpty && r.Width >= 8 && r.Height >= 8 && r.Width <= 2400 && r.Height <= 800 && Math.Abs(r.X) < 50000) {
+                                    string nm = (cur.Name ?? "").Trim();
+                                    if (nm.Length > 48) nm = nm.Substring(0, 48);
+                                    result.Add(new AetherUiaControl {
+                                        index = result.Count + 1,
+                                        role = role,
+                                        name = nm,
+                                        x = (int)Math.Round(r.X + r.Width / 2.0),
+                                        y = (int)Math.Round(r.Y + r.Height / 2.0),
+                                        width = (int)Math.Round(r.Width),
+                                        height = (int)Math.Round(r.Height)
+                                    });
+                                }
+                            }
+                        }
+                    }
+                    var child = walker.GetFirstChild(el);
+                    int siblings = 0;
+                    while (child != null && siblings < 64 && sw.ElapsedMilliseconds < timeoutMs) {
+                        queue.Enqueue(child);
+                        child = walker.GetNextSibling(child);
+                        siblings++;
+                    }
+                } catch {
+                    // Skip stale or unresponsive UIA nodes
+                }
+            }
+        } catch {
+            // Return whatever controls were collected safely
+        }
+        return result;
+    }
 
     public static void InitDpi() {
         try {
@@ -247,7 +339,7 @@ public static class AetherWin32 {
 }
 "@
 
-Add-Type -TypeDefinition $csharp -Language CSharp
+Add-Type -TypeDefinition $csharp -Language CSharp -ReferencedAssemblies UIAutomationClient, UIAutomationTypes, WindowsBase
 [AetherWin32]::InitDpi()
 
 $vkMap = @{
@@ -352,6 +444,12 @@ while ($true) {
             'get_cursor' {
                 $p = [AetherWin32]::GetPos()
                 Write-JsonLine @{ id = $id; ok = $true; x = $p.X; y = $p.Y }
+            }
+            'scan_controls' {
+                $selfPid = if ($null -ne $req.selfPid) { [int]$req.selfPid } else { 0 }
+                $maxC = if ($null -ne $req.maxControls) { [int]$req.maxControls } else { 45 }
+                $ctrls = [AetherWin32]::ScanForegroundControls($selfPid, $maxC, 260)
+                Write-JsonLine @{ id = $id; ok = $true; controls = @($ctrls) }
             }
             'move' {
                 $dur = if ($null -ne $req.durationMs) { [int]$req.durationMs } else { 65 }

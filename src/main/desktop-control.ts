@@ -1,10 +1,14 @@
 import { app, screen } from 'electron';
-import { normalizedToPhysicalPoint, type DisplayGeometry } from './coordinate-mapper';
+import {
+  normalizedToPhysicalPoint,
+  physicalToNormalized,
+  type DisplayGeometry
+} from './coordinate-mapper';
 import type { DesktopDriver, DriverResult } from './drivers/types';
 import { Win32DesktopDriver } from './drivers/win32-driver';
 import { MacOSDesktopDriver } from './drivers/macos-driver';
 import { LinuxDesktopDriver } from './drivers/linux-driver';
-import type { ExecutionSpeed } from '../shared/types';
+import type { ExecutionSpeed, UIControlTarget } from '../shared/types';
 
 function speedToDurationMs(speed: ExecutionSpeed): number {
   switch (speed) {
@@ -116,6 +120,25 @@ export class DesktopController {
   ): Promise<DriverResult> {
     const pt = this.toPhysical(normX, normY, display);
     return this.driver.scroll(pt.x, pt.y, deltaY, deltaX);
+  }
+
+  async scanActiveControls(display: DisplayGeometry): Promise<UIControlTarget[]> {
+    if (!this.driver.scanControls) return [];
+    const raw = await this.driver.scanControls(process.pid);
+    return raw.map((c) => {
+      const center = physicalToNormalized(c.x, c.y, display, (pt) => screen.screenToDipPoint(pt));
+      const wNorm = Math.round(((c.width / Math.max(1, display.scaleFactor)) / Math.max(1, display.bounds.width)) * 1000);
+      const hNorm = Math.round(((c.height / Math.max(1, display.scaleFactor)) / Math.max(1, display.bounds.height)) * 1000);
+      return {
+        index: c.index,
+        role: c.role,
+        name: c.name,
+        x: center.x,
+        y: center.y,
+        width: Math.max(20, Math.min(400, wNorm)),
+        height: Math.max(18, Math.min(200, hNorm))
+      };
+    });
   }
 
   dispose(): void {

@@ -5,9 +5,11 @@ import type {
   AudioInputPayload,
   ConnectionTestResult,
   DisplayInfo,
+  LiveSessionState,
   LoadedPluginInfo,
   OverlayState,
-  ProviderDefinition
+  ProviderDefinition,
+  SavedWorkflow
 } from './types';
 
 export const IPC = {
@@ -18,7 +20,6 @@ export const IPC = {
   LIST_PROVIDER_MODELS: 'aether:list-provider-models',
   GET_DISPLAYS: 'aether:get-displays',
   GET_SCREEN_SOURCE: 'aether:get-screen-source',
-  PRECAPTURE_SCREEN: 'aether:precapture-screen',
   CAPTURE_LIVE_FRAME_REQ: 'aether:capture-live-frame-req',
   CAPTURE_LIVE_FRAME_RES: 'aether:capture-live-frame-res',
 
@@ -30,6 +31,18 @@ export const IPC = {
   AGENT_REPLY: 'aether:agent-reply',
   AGENT_STATE_EVENT: 'aether:agent-state',
   AGENT_GET_STATE: 'aether:agent-get-state',
+
+  LIVE_START: 'aether:live-start',
+  LIVE_STOP: 'aether:live-stop',
+  LIVE_AUDIO_CHUNK: 'aether:live-audio-chunk',
+  LIVE_VIDEO_FRAME: 'aether:live-video-frame',
+  LIVE_SEND_TEXT: 'aether:live-send-text',
+  LIVE_STATE_EVENT: 'aether:live-state',
+  LIVE_GET_STATE: 'aether:live-get-state',
+
+  WORKFLOWS_LIST: 'aether:workflows-list',
+  WORKFLOWS_SAVE: 'aether:workflows-save',
+  WORKFLOWS_DELETE: 'aether:workflows-delete',
 
   OVERLAY_STATE_EVENT: 'aether:overlay-state',
   OVERLAY_CLEAR: 'aether:overlay-clear',
@@ -50,8 +63,6 @@ export interface StartAgentRequest {
   goal: string;
   mode: AgentMode;
   audio?: AudioInputPayload;
-  /** Optional live video frame captured synchronously in ~5ms from the Dock's continuous screen stream */
-  liveFrameBase64?: string;
 }
 
 export interface ScreenSourceInfo {
@@ -69,8 +80,7 @@ export interface AetherBridgeAPI {
   fetchLiveModels(providerId: string): Promise<{ ok: boolean; models: string[]; message: string }>;
   getDisplays(): Promise<DisplayInfo[]>;
   getScreenSource(): Promise<ScreenSourceInfo | null>;
-  precaptureScreen(): Promise<void>;
-  onLiveFrameRequest(cb: (requestId: string) => void): () => void;
+  onLiveFrameRequest(cb: (requestId: string, displayId: number) => void): () => void;
   sendLiveFrameResponse(requestId: string, base64Jpeg: string | null): void;
 
   startAgent(req: StartAgentRequest): Promise<void>;
@@ -81,6 +91,18 @@ export interface AetherBridgeAPI {
   replyToAgent(message: string): Promise<void>;
   getAgentState(): Promise<AgentRunState>;
   onAgentState(cb: (state: AgentRunState) => void): () => void;
+
+  startLiveSession(): Promise<LiveSessionState>;
+  stopLiveSession(): Promise<void>;
+  sendLiveAudioChunk(pcmBase64: string): void;
+  sendLiveVideoFrame(jpegBase64: string): void;
+  sendLiveText(text: string, jpegBase64?: string): Promise<void>;
+  getLiveState(): Promise<LiveSessionState>;
+  onLiveState(cb: (state: LiveSessionState) => void): () => void;
+
+  listWorkflows(): Promise<SavedWorkflow[]>;
+  saveWorkflow(name: string, steps: string[]): Promise<SavedWorkflow[]>;
+  deleteWorkflow(name: string): Promise<SavedWorkflow[]>;
 
   onOverlayState(cb: (state: OverlayState) => void): () => void;
   clearOverlay(): Promise<void>;

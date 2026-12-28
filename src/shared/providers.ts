@@ -12,6 +12,12 @@ export const BUILTIN_PROVIDERS: ProviderDefinition[] = [
     defaultModel: 'gemini-3.5-flash-lite',
     requiresApiKey: true,
     supportsNativeAudio: true,
+    supportsLiveConversation: true,
+    defaultLiveModel: 'gemini-4-live',
+    liveModels: [
+      { id: 'gemini-4-live', label: 'Gemini 4 Live (Real-Time Voice + Screen)', vision: true, nativeAudio: true, recommended: true },
+      { id: 'gemini-3.8-live', label: 'Gemini 3.8 Live (Fast Real-Time)', vision: true, nativeAudio: true }
+    ],
     apiKeyPlaceholder: 'AIzaSy...',
     docsUrl: 'https://aistudio.google.com/apikey',
     badge: 'Interactions API · Native Audio',
@@ -102,6 +108,11 @@ export const BUILTIN_PROVIDERS: ProviderDefinition[] = [
     defaultBaseUrl: 'https://openrouter.ai/api/v1',
     defaultModel: 'google/gemini-4-hydrogen',
     requiresApiKey: true,
+    supportsLiveConversation: true,
+    defaultLiveModel: 'google/gemini-3.8-live',
+    liveModels: [
+      { id: 'google/gemini-3.8-live', label: 'Gemini 3.8 Live (via OpenRouter Realtime)', vision: true, nativeAudio: true, recommended: true }
+    ],
     apiKeyPlaceholder: 'sk-or-v1-...',
     docsUrl: 'https://openrouter.ai/keys',
     badge: 'Multi-Model Hub',
@@ -179,6 +190,12 @@ export const BUILTIN_PROVIDERS: ProviderDefinition[] = [
     defaultModel: 'gpt-6.1-terra',
     requiresApiKey: true,
     supportsWhisperStt: true,
+    supportsLiveConversation: true,
+    defaultLiveModel: 'gpt-realtime-2.1',
+    liveModels: [
+      { id: 'gpt-realtime-2.1', label: 'GPT-Realtime 2.1 (OpenAI Live)', vision: true, nativeAudio: true, recommended: true },
+      { id: 'gpt-realtime-2.1-mini', label: 'GPT-Realtime 2.1 Mini (Low Cost)', vision: true, nativeAudio: true }
+    ],
     sttModel: 'whisper-1',
     apiKeyPlaceholder: 'sk-proj-...',
     docsUrl: 'https://platform.openai.com/api-keys',
@@ -305,6 +322,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   },
   mode: 'autopilot',
   speed: 'turbo',
+  liveConversation: true,
   maxSteps: 15,
   confirmSensitiveActions: true,
   detectMouseTakeover: true,
