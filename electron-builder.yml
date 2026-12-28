@@ -21,13 +21,15 @@ win:
       arch:
         - x64
   icon: assets/icon.ico
-  artifactName: Aether-Pilot-${version}-win-${arch}-${target}.${ext}
 nsis:
+  artifactName: Aether-Pilot-${version}-win-${arch}-setup.${ext}
   oneClick: false
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: true
   createStartMenuShortcut: true
   shortcutName: Aether Pilot
+portable:
+  artifactName: Aether-Pilot-${version}-win-${arch}-portable.${ext}
 mac:
   category: public.app-category.productivity
   target:

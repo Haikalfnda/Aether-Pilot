@@ -1,7 +1,6 @@
 import React, { useRef, useState } from 'react';
 import {
   Compass,
-  Loader2,
   MessageSquare,
   Mic,
   Pause,
@@ -209,11 +208,7 @@ export function CommandBar({
             disabled={!input.trim()}
             className="flex h-9 items-center gap-1.5 rounded-xl bg-gradient-to-r from-sky-400 via-indigo-400 to-purple-400 px-3.5 text-xs font-bold text-slate-950 shadow-lg transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-40"
           >
-            {status === 'running' ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <Send className="h-3.5 w-3.5" />
-            )}
+            <Send className="h-3.5 w-3.5" />
             Run
           </button>
         )}

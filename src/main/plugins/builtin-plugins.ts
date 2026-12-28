@@ -43,12 +43,12 @@ export const BUILTIN_PLUGINS: BuiltinPluginBundle[] = [
     },
     tools: {
       async read_clipboard() {
-        const text = clipboard.readText();
+        const text = await Promise.resolve(clipboard.readText());
         return text ? `Clipboard content (${text.length} chars): ${text.slice(0, 1200)}` : 'Clipboard is empty.';
       },
       async write_clipboard(args) {
         const text = String(args.text ?? '');
-        clipboard.writeText(text);
+        await Promise.resolve(clipboard.writeText(text));
         return `Copied ${text.length} characters to clipboard.`;
       }
     }

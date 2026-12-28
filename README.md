@@ -62,7 +62,7 @@ Plug in **Google Gemini**, **Anthropic Claude**, **OpenRouter (100+ models)**, *
 
 ### Option 1: Download Ready-to-Install App (Recommended)
 Download the latest installer from [**GitHub Releases**](https://github.com/Haikalfnda/Aether-Pilot/releases):
-- **Windows:** `Aether-Pilot-x.x.x-win-x64-nsis.exe` (Installer) or `portable.exe`
+- **Windows:** `Aether-Pilot-x.x.x-win-x64-setup.exe` (Installer) or `Aether-Pilot-x.x.x-win-x64-portable.exe`
 - **macOS:** `Aether-Pilot-x.x.x-mac-arm64.dmg` / `x64.dmg`
 - **Linux:** `Aether-Pilot-x.x.x-linux-x86_64.AppImage` or `.deb`
 

@@ -5,8 +5,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('electron', () => ({
   clipboard: {
-    readText: () => 'mock-clipboard',
-    writeText: vi.fn()
+    readText: async () => 'mock-clipboard',
+    writeText: vi.fn(async () => undefined)
   },
   shell: {
     openExternal: vi.fn(),
