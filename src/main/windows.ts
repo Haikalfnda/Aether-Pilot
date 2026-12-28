@@ -2,8 +2,8 @@ import path from 'node:path';
 import { BrowserWindow, screen } from 'electron';
 import { resolveDisplay } from './screen-capture';
 
-const DOCK_DEFAULT_WIDTH = 660;
-const DOCK_DEFAULT_HEIGHT = 128;
+const DOCK_DEFAULT_WIDTH = 440;
+const DOCK_DEFAULT_HEIGHT = 74;
 
 function getRendererUrl(view: 'dock' | 'overlay'): string {
   const devUrl = process.env['ELECTRON_RENDERER_URL'];
@@ -113,8 +113,8 @@ export function resizeDockAnchoredBottom(
   if (!dock || dock.isDestroyed()) return;
   const bounds = dock.getBounds();
   const display = screen.getDisplayMatching(bounds);
-  const clampedW = Math.min(Math.max(480, Math.round(width)), display.workArea.width - 24);
-  const clampedH = Math.min(Math.max(92, Math.round(height)), display.workArea.height - 24);
+  const clampedW = Math.min(Math.max(320, Math.round(width)), display.workArea.width - 24);
+  const clampedH = Math.min(Math.max(60, Math.round(height)), display.workArea.height - 24);
 
   const bottomEdge = bounds.y + bounds.height;
   const centerX = bounds.x + bounds.width / 2;
@@ -131,5 +131,5 @@ export function resizeDockAnchoredBottom(
     Math.min(nextY, display.workArea.y + display.workArea.height - clampedH - 12)
   );
 
-  dock.setBounds({ x: nextX, y: nextY, width: clampedW, height: clampedH }, true);
+  dock.setBounds({ x: nextX, y: nextY, width: clampedW, height: clampedH }, false);
 }

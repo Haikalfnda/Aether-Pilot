@@ -27,17 +27,17 @@ Plug in **Google Gemini**, **Anthropic Claude**, **OpenRouter (100+ models)**, *
 
 ---
 
-## 🚀 Skydive-Inspired Features
+## 🚀 Skydive & OpenSky-Inspired Features (v2.0)
 
 | Capability | Description |
 | :--- | :--- |
-| **Multi-AI Engine (Zero Lock-In)** | Switch seamlessly between Gemini, Claude, OpenRouter, Groq, OpenAI, xAI Grok, Ollama, LM Studio, or any OpenAI-compatible API right from the floating dock. |
-| **3 Collaboration Modes** | **Autopilot** (executes clicks, typing, scrolling, shortcuts), **Guide Mode** (highlights & points on screen without touching your mouse), and **Ask Screen** (instant visual Q&A). |
-| **Transparent Full-Screen HUD** | Luminous screen-edge status aura, animated **Ghost AI Cursor** with click sonar ripples, bounding boxes, spotlights, arrows, and numbered step callouts. |
-| **Voice Commands** | Built-in microphone recording with **Native Gemini Audio** (sends voice + screenshot directly) and automatic **Groq / OpenAI Whisper** transcription for other providers. |
-| **Zero-Compilation Native OS Control** | Uses a DPI-aware persistent C#/Win32 `SendInput` daemon on Windows (sub-5ms Unicode typing & eased cursor movement), Quartz/AppleScript on macOS, and `xdotool` on Linux — zero `node-gyp` build failures! |
-| **Extensible Plugin System** | Hot-load community **Provider Plugins** (new AI APIs) and **Tool Plugins** (clipboard, app launcher, shell runner, custom workflows) from `aether-plugin.json`. |
-| **Safety First** | Non-blocking **Double-Escape (`Esc ×2`)** emergency kill switch, **Physical Mouse Takeover** auto-pause, **Human-in-the-Loop** confirmation for high-risk actions, and **OS-encrypted API key storage**. |
+| **True Live WebSocket Conversations** | Persistent bidirectional streaming for **Gemini 4 Live / 3.8 Live**, **OpenAI GPT-Realtime 2.1**, and **OpenRouter Realtime** — streams 16kHz/24kHz PCM voice + 1 FPS live screen video simultaneously for instant responses. |
+| **Zero-Latency Local Commands (EN + ID)** | Instant `<10ms` execution with **0 AI calls** for `scroll down`, `gulir ke bawah`, `buka kalkulator`, `open downloads`, `next tab`, `copy`, `paste`, `type ...`, `label ...`, and **Saved Workflows**. |
+| **Windows UI Automation (`show numbers`)** | Say or type **`show numbers`** / **`tampilkan nomor`** to label every clickable control in the active window (`1, 2, 3...`), then **`click 2`** / **`klik 2`** or **`point to Search`** — zero AI tokens! |
+| **OpenSky-Style Compact Night-Sky Pill** | Starts as a sleek `440×74` floating bar with a live mountain-peak voice waveform and a white Stop circle always in the exact same spot; expands cleanly only when showing replies, settings, or plugins. |
+| **Multi-AI Engine + Auto Key Detection** | Paste any key (`AIza...`, `sk-ant-...`, `sk-or-...`, `gsk_...`, `xai-...`, `sk-proj-...`) to auto-select Gemini, Claude 5.6, OpenRouter, Groq, Grok 4.7, OpenAI, Ollama, LM Studio, or Custom API + **Sync Live Models**. |
+| **Extensible Plugin System** | Hot-load community **Provider Plugins** (new AI APIs) and **Tool Plugins** (clipboard, instant app launcher, shell runner, custom tools) from `aether-plugin.json`. |
+| **Safety First** | Non-blocking **Double-Escape (`Esc ×2`)** kill switch, **Physical Mouse Takeover** auto-pause, **Human-in-the-Loop** confirmation for high-risk actions, and **OS-encrypted API key storage**. |
 
 ---
 
@@ -56,7 +56,7 @@ Plug in **Google Gemini**, **Anthropic Claude**, **OpenRouter (100+ models)**, *
 | **Custom OpenAI-Compatible** | ✅ | Optional | Self-hosted / Cloud + **Sync Live Models** | `Qwen/Qwen3-VL-235B-A22B-Instruct` |
 | **Provider Plugins** | ✅ | Optional | Extensible via `aether-plugin.json` | Plugin-defined |
 
-> **Live Model Sync:** Click **Sync Live** next to the model picker in **APIs** to fetch the latest live `/models` catalog directly from your chosen provider at any time.
+> **Live Model Sync:** Click **Sync Live** next to the model picker in **Settings** to fetch the latest live `/models` catalog directly from your chosen provider at any time.
 
 ---
 
@@ -103,12 +103,12 @@ npm run dist:linux   # Linux .AppImage & .deb in release/
 
 ## 🎯 Quick Start
 
-1. Launch **Aether Pilot** (or press **`Ctrl + Shift + Space`** anytime to show/hide the floating command dock).
-2. Click **APIs** in the top-right of the dock.
-3. Choose any provider (e.g., **Google Gemini**, **Anthropic Claude**, **OpenRouter**, **Groq**, or local **Ollama**), paste your API key (encrypted via OS keystore), and click **Test Connection**.
-   - *Tip: Click **Preview HUD Overlay** inside Settings to test the Skydive Ghost Cursor & Screen Annotations immediately!*
-   - You can also provide keys via environment variables: `GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY`, `GROQ_API_KEY`, `OPENAI_API_KEY`, `XAI_API_KEY`.
-4. Pick a mode (**Autopilot**, **Guide**, or **Ask Screen**), type or speak your instruction, and hit **Run**!
+1. Press **Ctrl + Shift + Space** (macOS **Cmd + Shift + Space**) to bring the dock into focus. Press it again while focused to hide the dock. If the shortcut is taken, check the tray tooltip for the registered shortcut.
+2. Type your command and press **Enter**, or click the microphone. Click the microphone again to turn it off and discard the current recording while Live screen capture continues. Use the arrow or Enter to send voice immediately, or pause speaking for automatic submission. The mode selector offers **Autopilot**, **Panduan** (Guide) and **Tanya** (Ask Screen).
+3. In Autopilot, try **buka Notepad**, **buka kalkulator**, **open Chrome** (Windows), or **buka YouTube**. With the built-in launcher enabled, these exact text commands work without a model or API key. Voice may still require transcription. Compound requests like “buka Notepad lalu tulis jadwal” go to the configured AI.
+4. Click the **gear** for AI provider, model, key, speed and display settings. Choose a provider, enter a key if needed, and use **Test Connection**. Environment variables are also supported (GEMINI_API_KEY, ANTHROPIC_API_KEY, OPENROUTER_API_KEY, GROQ_API_KEY, OPENAI_API_KEY, XAI_API_KEY).
+5. **Live** keeps a local screen stream ready while the dock is visible or a task is active. Toggle to **Sekali** for on-demand screenshots. For AI tasks, an individual JPEG is sent to the configured provider for each visual step. Local launches skip that step.
+6. Open **Aktivitas** for details. Approvals, questions and errors automatically expand the dock. **Stop** cancels the run.
 
 ---
 

@@ -1,137 +1,126 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
-export interface LiveVisionHandle {
-  isLive: boolean;
-  error: string | null;
-  resolution: string;
-  toggleLive: () => Promise<void>;
-  grabFrameBase64: () => string | null;
-  videoRef: React.RefObject<HTMLVideoElement | null>;
-}
+export function useLiveVision(enabled: boolean, targetDisplayId?: number) {
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const grabFnRef = useRef<() => string | null>(() => null);
+  const [isLive, setLive] = useState(false);
+  const [error, setError] = useState('');
 
-/**
- * Maintains a real-time desktop MediaStream inside the Dock renderer so Aether Pilot
- * can grab crisp 1024px JPEG frames in ~5-8ms instead of slow 400ms one-shot desktopCapturer calls.
- */
-export function useLiveVision(targetDisplayId?: number): LiveVisionHandle {
-  const videoRef = useRef<HTMLVideoElement | null>(null);
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const streamRef = useRef<MediaStream | null>(null);
-  const [isLive, setIsLive] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [resolution, setResolution] = useState('');
-
-  const stopStream = useCallback(() => {
-    if (streamRef.current) {
-      streamRef.current.getTracks().forEach((t) => t.stop());
-      streamRef.current = null;
-    }
-    if (videoRef.current) {
-      videoRef.current.srcObject = null;
-    }
-    setIsLive(false);
-  }, []);
-
-  const startStream = useCallback(async () => {
-    stopStream();
-    setError(null);
-    try {
-      const source = await window.aether.getScreenSource();
-      if (!source) {
-        setError('Screen source unavailable');
-        return;
-      }
-
-      const constraints = {
-        audio: false,
-        video: {
-          mandatory: {
-            chromeMediaSource: 'desktop',
-            chromeMediaSourceId: source.sourceId,
-            maxWidth: 1024,
-            maxHeight: 768,
-            maxFrameRate: 8
-          }
-        }
-      } as unknown as MediaStreamConstraints;
-
-      const stream = await navigator.mediaDevices.getUserMedia(constraints);
-      streamRef.current = stream;
-
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream;
-        await videoRef.current.play();
-      }
-
-      const track = stream.getVideoTracks()[0];
-      track.onended = () => {
-        setIsLive(false);
-      };
-
-      setResolution(`${source.width}×${source.height}`);
-      setIsLive(true);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Live screen stream blocked');
-      setIsLive(false);
-    }
-  }, [stopStream]);
-
-  const grabFrameBase64 = useCallback((): string | null => {
+  useEffect(() => {
     const video = videoRef.current;
-    if (!video || !streamRef.current || video.readyState < 2 || video.videoWidth === 0) {
-      return null;
-    }
-    if (!canvasRef.current) {
-      canvasRef.current = document.createElement('canvas');
-    }
-    const canvas = canvasRef.current;
-    const maxW = 1024;
-    const scale = Math.min(1, maxW / video.videoWidth);
-    const w = Math.max(1, Math.round(video.videoWidth * scale));
-    const h = Math.max(1, Math.round(video.videoHeight * scale));
-    if (canvas.width !== w || canvas.height !== h) {
-      canvas.width = w;
-      canvas.height = h;
-    }
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return null;
-    ctx.drawImage(video, 0, 0, w, h);
-    const dataUrl = canvas.toDataURL('image/jpeg', 0.66);
-    const comma = dataUrl.indexOf(',');
-    return comma >= 0 ? dataUrl.slice(comma + 1) : null;
-  }, []);
+    setLive(false);
+    setError('');
+    if (!enabled || !video) return;
 
-  // Auto-start live screen stream on launch & whenever target display changes
-  useEffect(() => {
-    void startStream();
-    return () => {
-      stopStream();
+    let disposed = false;
+    let stream: MediaStream | undefined;
+    let displayId: number | undefined;
+    const canvas = document.createElement('canvas');
+    const release = () => {
+      stream?.getTracks().forEach((track) => track.stop());
+      if (video.srcObject === stream) video.srcObject = null;
+      stream = undefined;
+      displayId = undefined;
     };
-  }, [targetDisplayId, startStream, stopStream]);
 
-  // Respond instantaneously (~6ms) when main process AgentEngine asks for a fresh live frame
-  useEffect(() => {
-    const unsub = window.aether.onLiveFrameRequest((requestId) => {
-      const b64 = grabFrameBase64();
-      window.aether.sendLiveFrameResponse(requestId, b64);
-    });
-    return unsub;
-  }, [grabFrameBase64]);
-
-  const toggleLive = useCallback(async () => {
-    if (isLive) {
-      stopStream();
-    } else {
-      await startStream();
+    async function start(player: HTMLVideoElement) {
+      try {
+        const source = await window.aether.getScreenSource();
+        if (disposed) return;
+        if (!source || (targetDisplayId != null && targetDisplayId !== source.displayId)) {
+          throw new Error('Monitor tidak tersedia');
+        }
+        const media = await navigator.mediaDevices.getUserMedia({
+          audio: false,
+          video: {
+            mandatory: {
+              chromeMediaSource: 'desktop',
+              chromeMediaSourceId: source.sourceId,
+              maxWidth: 1024,
+              maxHeight: 1024,
+              maxFrameRate: 15
+            }
+          }
+        } as unknown as MediaStreamConstraints);
+        if (disposed) {
+          media.getTracks().forEach((track) => track.stop());
+          return;
+        }
+        stream = media;
+        const track = media.getVideoTracks()[0];
+        track.onended = () => {
+          if (disposed) return;
+          release();
+          setLive(false);
+          setError('Siaran layar terputus');
+        };
+        player.srcObject = media;
+        await player.play();
+        if (disposed || !stream || track.readyState !== 'live') return;
+        displayId = source.displayId;
+        // Pay the first canvas allocation and video readback cost before the first request.
+        canvas.width = player.videoWidth;
+        canvas.height = player.videoHeight;
+        canvas.getContext('2d', { willReadFrequently: true, alpha: false })?.drawImage(player, 0, 0);
+        setLive(true);
+      } catch (err) {
+        if (disposed) return;
+        release();
+        setError(err instanceof Error ? err.message : 'Live tidak tersedia');
+      }
     }
-  }, [isLive, startStream, stopStream]);
 
-  return {
-    isLive,
-    error,
-    resolution,
-    toggleLive,
-    grabFrameBase64,
-    videoRef
-  };
+    function snapshot(player: HTMLVideoElement, requestedId: number) {
+      const track = stream?.getVideoTracks()[0];
+      if (
+        displayId !== requestedId ||
+        !track ||
+        track.muted ||
+        track.readyState !== 'live' ||
+        player.paused ||
+        player.readyState < 2 ||
+        !player.videoWidth ||
+        !player.videoHeight
+      ) {
+        return null;
+      }
+      if (canvas.width !== player.videoWidth) canvas.width = player.videoWidth;
+      if (canvas.height !== player.videoHeight) canvas.height = player.videoHeight;
+      const ctx = canvas.getContext('2d', { willReadFrequently: true, alpha: false });
+      if (!ctx) return null;
+      ctx.drawImage(player, 0, 0);
+      return canvas.toDataURL('image/jpeg', 0.66).split(',')[1] || null;
+    }
+
+    const grabAny = () => {
+      if (displayId === undefined) return null;
+      try {
+        return snapshot(video, displayId);
+      } catch {
+        return null;
+      }
+    };
+    grabFnRef.current = grabAny;
+
+    const unsubscribe = window.aether.onLiveFrameRequest((id, requestedId) => {
+      let frame = null;
+      try {
+        frame = snapshot(video, requestedId);
+      } catch {
+        // The stream can end between checking the video and drawing the frame.
+      }
+      window.aether.sendLiveFrameResponse(id, frame);
+    });
+    void start(video);
+    return () => {
+      disposed = true;
+      grabFnRef.current = () => null;
+      unsubscribe();
+      release();
+    };
+  }, [enabled, targetDisplayId]);
+
+  const grabFrameNow = () => grabFnRef.current();
+
+  return { videoRef, isLive, error, grabFrameNow };
 }

@@ -143,6 +143,7 @@ export class PluginManager {
         throw new Error(check.error || 'Invalid manifest');
       }
       const m = check.manifest;
+      if (this.records.get(m.id)?.info.builtin) throw new Error('Built-in plugin ID is reserved.');
       const enabled =
         m.id in this.enabledMap ? Boolean(this.enabledMap[m.id]) : Boolean(m.defaultEnabled ?? true);
 

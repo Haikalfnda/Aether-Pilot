@@ -29,6 +29,12 @@ export function TimelinePanel({
 }: TimelinePanelProps) {
   const [replyText, setReplyText] = useState('');
 
+  const feed = React.useRef<HTMLDivElement>(null);
+  React.useEffect(() => {
+    const latest = feed.current?.lastElementChild;
+    if (latest) latest.scrollIntoView({ block: 'start' });
+  }, [runState.steps.length, runState.status]);
+
   const sendReply = (custom?: string) => {
     const msg = (custom ?? replyText).trim();
     if (!msg) return;
@@ -71,7 +77,7 @@ export function TimelinePanel({
       )}
 
       {/* Steps feed */}
-      <div className="aether-scroll flex-1 space-y-2 overflow-y-auto pr-1">
+      <div ref={feed} className="aether-scroll flex-1 space-y-2 overflow-y-auto pr-1">
         {runState.steps.length === 0 && runState.status === 'running' && (
           <div className="flex items-center gap-2.5 rounded-xl border border-white/8 bg-white/4 p-3 text-xs text-slate-300">
             <Loader2 className="h-4 w-4 animate-spin text-sky-400" />
@@ -79,7 +85,7 @@ export function TimelinePanel({
           </div>
         )}
 
-        {runState.steps.map((step) => (
+        {runState.steps.filter(step => step.action.type !== 'done' || step.status !== 'completed').map((step) => (
           <div
             key={step.id}
             className="rounded-xl border border-white/8 bg-white/[0.035] p-2.5 text-xs transition hover:border-white/15"
@@ -138,7 +144,7 @@ export function TimelinePanel({
           <div className="rounded-xl border border-emerald-400/35 bg-emerald-500/12 p-3 text-xs text-emerald-100">
             <div className="flex items-center gap-1.5 font-bold text-emerald-300">
               <CheckCircle2 className="h-4 w-4" />
-              Completed
+              {runState.mode === 'ask' ? 'Jawaban' : 'Selesai'}
             </div>
             <p className="mt-1 whitespace-pre-wrap leading-relaxed">{runState.finalMessage}</p>
           </div>
@@ -156,7 +162,10 @@ export function TimelinePanel({
       </div>
 
       {/* Interactive Reply / Guide Next-Step bar when paused */}
-      {runState.status === 'paused' && (
+      {runState.status === 'paused' && !runState.awaitingReply && (
+        <p className="text-xs text-amber-200">{runState.finalMessage}</p>
+      )}
+      {runState.awaitingReply && (
         <div className="rounded-xl border border-sky-400/35 bg-sky-500/10 p-2.5">
           {runState.finalMessage && (
             <p className="mb-2 text-xs text-sky-100">{runState.finalMessage}</p>
@@ -164,6 +173,7 @@ export function TimelinePanel({
           <div className="flex items-center gap-2">
             <input
               type="text"
+              autoFocus
               value={replyText}
               onChange={(e) => setReplyText(e.target.value)}
               onKeyDown={(e) => {

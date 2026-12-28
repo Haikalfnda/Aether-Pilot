@@ -23,27 +23,26 @@ function launchApplicationFast(appName: string): Promise<string> {
   }
 
   return new Promise((resolve, reject) => {
-    try {
-      if (process.platform === 'win32') {
-        // Supports notepad, calc, chrome, msedge, explorer, code, spotify, ms-settings:display, etc.
-        const child = spawn('cmd.exe', ['/c', 'start', '', cleaned], {
-          detached: true,
-          stdio: 'ignore',
-          windowsHide: true
-        });
-        child.unref();
-        resolve(`Launched "${cleaned}" instantly.`);
-      } else if (process.platform === 'darwin') {
-        const child = spawn('open', ['-a', cleaned], { detached: true, stdio: 'ignore' });
-        child.unref();
-        resolve(`Launched "${cleaned}" on macOS.`);
-      } else {
-        const child = spawn(cleaned, [], { detached: true, stdio: 'ignore' });
-        child.unref();
-        resolve(`Launched "${cleaned}" on Linux.`);
-      }
-    } catch (err) {
-      reject(err);
+    const windows = process.platform === 'win32';
+    const mac = process.platform === 'darwin';
+    const program = windows ? 'cmd.exe' : mac ? 'open' : cleaned;
+    const args = windows ? ['/d', '/c', 'start', '', cleaned] : mac ? ['-a', cleaned] : [];
+    const child = spawn(program, args, {
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: true
+    });
+    const success = () => resolve(`Permintaan membuka ${cleaned} diterima.`);
+    child.once('error', reject);
+    if (windows || mac) {
+      // Wait for the launcher, not the GUI application's lifetime.
+      child.once('exit', code => {
+        if (code === 0) success();
+        else reject(new Error(`Gagal membuka ${cleaned}. Pastikan aplikasi terpasang.`));
+      });
+    } else {
+      child.once('spawn', success);
+      child.unref();
     }
   });
 }

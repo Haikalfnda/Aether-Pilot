@@ -1,57 +1,30 @@
 import React, { useEffect, useRef, useState } from 'react';
-import {
-  Compass,
-  Gauge,
-  MessageSquare,
-  Mic,
-  Pause,
-  Play,
-  Send,
-  Square,
-  Zap
-} from 'lucide-react';
-import type { AgentMode, AudioInputPayload, ExecutionSpeed, RunStatus } from '../../shared/types';
+import { ArrowUp, ChevronDown, MicOff, Pause, Play, Square } from 'lucide-react';
+import type { AgentMode, AudioInputPayload, RunStatus } from '../../shared/types';
 import { SkydiveVoiceRecorder } from './voice-recorder';
 
 interface CommandBarProps {
   mode: AgentMode;
-  speed: ExecutionSpeed;
+  ready: boolean;
+  compact: boolean;
+  visible: boolean;
+  awaitingReply?: boolean;
   status: RunStatus;
   onModeChange: (mode: AgentMode) => void;
-  onSpeedCycle: () => void;
   onSubmit: (goal: string, audio?: AudioInputPayload) => void;
   onStop: () => void;
   onPause: () => void;
   onResume: () => void;
 }
 
-const MODES: Array<{ id: AgentMode; label: string; hint: string; icon: React.ReactNode }> = [
-  {
-    id: 'autopilot',
-    label: 'Autopilot',
-    hint: 'Controls cursor & keyboard rapidly',
-    icon: <Zap className="h-3.5 w-3.5" />
-  },
-  {
-    id: 'guide',
-    label: 'Guide',
-    hint: 'Points & annotates on screen',
-    icon: <Compass className="h-3.5 w-3.5" />
-  },
-  {
-    id: 'ask',
-    label: 'Ask Screen',
-    hint: 'Visual Q&A without acting',
-    icon: <MessageSquare className="h-3.5 w-3.5" />
-  }
-];
-
 export function CommandBar({
   mode,
-  speed,
+  ready,
+  compact,
+  visible,
+  awaitingReply,
   status,
   onModeChange,
-  onSpeedCycle,
   onSubmit,
   onStop,
   onPause,
@@ -63,12 +36,17 @@ export function CommandBar({
   const [speechHeard, setSpeechHeard] = useState(false);
   const [micNote, setMicNote] = useState<string | null>(null);
   const recorderRef = useRef<SkydiveVoiceRecorder | null>(null);
+  const field = useRef<HTMLInputElement>(null);
+  const [starting, setStarting] = useState(false);
+  const submitRef = useRef(onSubmit);
+  submitRef.current = onSubmit;
   const inputRef = useRef('');
   inputRef.current = input;
 
   useEffect(() => {
     return () => {
       recorderRef.current?.cancel();
+      recorderRef.current = null;
     };
   }, []);
 
@@ -76,7 +54,42 @@ export function CommandBar({
   const isPaused = status === 'paused';
   const isBusy = isRunning || isPaused;
 
+  useEffect(() => {
+    if (!visible || isBusy) {
+      recorderRef.current?.cancel();
+      recorderRef.current = null;
+      setRecording(false);
+      setStarting(false);
+      setSpeechHeard(false);
+      return;
+    }
+    if (!compact || !ready) return;
+    const focus = () => field.current?.focus();
+    focus();
+    window.addEventListener('focus', focus);
+    return () => window.removeEventListener('focus', focus);
+  }, [visible, compact, ready, isBusy]);
+
+  const finishVoice = (recorder: SkydiveVoiceRecorder, payload: AudioInputPayload | null) => {
+    if (recorderRef.current !== recorder) return;
+    recorderRef.current = null;
+    setRecording(false);
+    setSpeechHeard(false);
+    if (payload) {
+      submitRef.current(inputRef.current.trim(), payload);
+      setInput('');
+    } else {
+      setMicNote('Suara tidak terdeteksi. Coba lagi.');
+    }
+  };
+
   const handleSend = () => {
+    if (isBusy || !ready || starting) return;
+    const recorder = recorderRef.current;
+    if (recording && recorder) {
+      finishVoice(recorder, recorder.stop().payload);
+      return;
+    }
     const trimmed = input.trim();
     if (!trimmed) return;
     setMicNote(null);
@@ -86,46 +99,41 @@ export function CommandBar({
 
   const toggleVoice = async () => {
     setMicNote(null);
-    if (recording && recorderRef.current) {
-      const { payload, noAudioDetected } = recorderRef.current.stop();
+    if (recorderRef.current) {
+      recorderRef.current.cancel();
       recorderRef.current = null;
+      setStarting(false);
       setRecording(false);
       setSpeechHeard(false);
-      if (payload) {
-        onSubmit(inputRef.current.trim(), payload);
-        setInput('');
-      } else if (noAudioDetected) {
-        setMicNote('Suara tidak terdeteksi — pastikan mic Windows tidak mute.');
-      }
+      field.current?.focus();
       return;
     }
+    if (!ready || isBusy || !visible) return;
 
+    setStarting(true);
+    const recorder = new SkydiveVoiceRecorder(
+      {
+        onLevel: (lvl) => setVoiceLevel(lvl),
+        onSpeechDetected: () => setSpeechHeard(true),
+        onAutoFinish: (payload) => finishVoice(recorder, payload)
+      },
+      true
+    );
+    recorderRef.current = recorder;
     try {
-      // Trigger speculative screen precapture if live stream isn't active
-      void window.aether.precaptureScreen();
-      const recorder = new SkydiveVoiceRecorder(
-        {
-          onLevel: (lvl) => setVoiceLevel(lvl),
-          onSpeechDetected: () => setSpeechHeard(true),
-          onAutoFinish: (payload) => {
-            recorderRef.current = null;
-            setRecording(false);
-            setSpeechHeard(false);
-            if (payload) {
-              onSubmit(inputRef.current.trim(), payload);
-              setInput('');
-            } else {
-              setMicNote('Suara terlalu pelan / tidak terdeteksi.');
-            }
-          }
-        },
-        true
-      );
       await recorder.start();
-      recorderRef.current = recorder;
+      if (recorderRef.current !== recorder) {
+        recorder.cancel();
+        return;
+      }
+      setStarting(false);
       setRecording(true);
       setSpeechHeard(false);
     } catch (err) {
+      recorder.cancel();
+      if (recorderRef.current !== recorder) return;
+      recorderRef.current = null;
+      setStarting(false);
       setMicNote(
         err instanceof Error
           ? `Mic error: ${err.message}`
@@ -135,38 +143,85 @@ export function CommandBar({
     }
   };
 
-  const placeholder = recording
-    ? speechHeard
-      ? 'Mendengarkan suara Anda... (otomatis jalan saat selesai bicara)'
-      : 'Bicara sekarang... (auto-kirim saat jeda, atau klik Mic)'
-    : mode === 'autopilot'
-      ? 'Perintahkan Aether Pilot... (mis. "Buka YouTube cari lofi" / "Buka Notepad tulis jadwal")'
-      : mode === 'guide'
-        ? 'Tanya cara melakukan sesuatu — Aether akan menyorot layar...'
-        : 'Tanya apa saja tentang tampilan layar saat ini...';
+  const placeholder = starting
+    ? 'Menyiapkan mikrofon…'
+    : recording
+      ? speechHeard
+        ? 'Mendengarkan…'
+        : 'Bicara sekarang…'
+      : isBusy
+        ? awaitingReply
+          ? 'Jawab di panel aktivitas'
+          : 'Esc dua kali untuk berhenti'
+        : mode === 'autopilot'
+          ? 'Ketik perintah, misalnya “buka Notepad”'
+          : mode === 'guide'
+            ? 'Apa yang ingin dipelajari?'
+            : 'Tanyakan isi layar…';
 
+  const micEnabled = starting || recording;
+  const micLabel = micEnabled ? 'Matikan mikrofon dan batalkan rekaman' : 'Aktifkan mikrofon';
   const barMultipliers = [0.55, 0.9, 1.15, 0.85, 0.5];
 
   return (
-    <div className="no-drag flex flex-col gap-2">
-      <div className="flex items-center gap-2 rounded-2xl border border-white/12 bg-slate-900/80 px-3 py-2 focus-within:border-sky-400/55 focus-within:ring-2 focus-within:ring-sky-400/20">
+    <div className="no-drag flex h-[42px] shrink-0 items-center gap-2 rounded-[14px] border border-white/10 bg-white/[0.045] p-1 focus-within:border-sky-300/50">
+      <label className="relative flex shrink-0 items-center rounded-[10px] bg-white/8 text-xs font-medium text-sky-200 hover:bg-white/12">
+        <select
+          aria-label="Mode"
+          value={mode}
+          disabled={isBusy || recording || starting || !ready}
+          onChange={(e) => onModeChange(e.target.value as AgentMode)}
+          className="h-8 cursor-pointer appearance-none pl-2.5 pr-6 outline-none"
+        >
+          <option className="bg-slate-900" value="autopilot">
+            Autopilot
+          </option>
+          <option className="bg-slate-900" value="guide">
+            Panduan
+          </option>
+          <option className="bg-slate-900" value="ask">
+            Tanya
+          </option>
+        </select>
+        <ChevronDown className="pointer-events-none absolute right-1.5 size-3" />
+      </label>
+      <input
+        ref={field}
+        type="text"
+        aria-label="Perintah"
+        disabled={isBusy || !ready}
+        value={input}
+        onChange={(e) => {
+          setInput(e.target.value);
+          setMicNote(null);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && !e.nativeEvent.isComposing && !e.repeat) {
+            e.preventDefault();
+            handleSend();
+          }
+        }}
+        title={micNote || placeholder}
+        placeholder={micNote || placeholder}
+        className="min-w-0 flex-1 bg-transparent pl-1 text-[13px] text-white placeholder-slate-400 outline-none"
+      />
+      {!isBusy && (
         <button
           type="button"
+          disabled={!ready}
+          aria-label={micLabel}
+          aria-pressed={micEnabled}
           onClick={() => void toggleVoice()}
-          title={
-            recording
-              ? 'Klik untuk kirim suara sekarang (atau diam 1 detik untuk auto-kirim)'
-              : 'Perintah Suara Live (16kHz WAV · Auto-detect akhir bicara)'
-          }
-          className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl transition ${
-            recording
+          title={micEnabled ? micLabel : 'Aktifkan mikrofon · Suara otomatis dikirim setelah jeda'}
+          className={`flex size-8 shrink-0 items-center justify-center rounded-[10px] transition ${
+            micEnabled
               ? speechHeard
                 ? 'bg-emerald-500 text-slate-950 shadow-[0_0_22px_rgba(16,185,129,0.7)]'
                 : 'bg-rose-500 text-white shadow-[0_0_20px_rgba(244,63,94,0.65)]'
               : 'bg-white/8 text-slate-300 hover:bg-white/14 hover:text-white'
           }`}
         >
-          {recording ? (
+          {micEnabled ? (
             <div className="flex h-4 items-end gap-0.5">
               {barMultipliers.map((mult, i) => {
                 const pct = Math.max(22, Math.min(100, Math.round(voiceLevel * mult * 100)));
@@ -180,128 +235,54 @@ export function CommandBar({
               })}
             </div>
           ) : (
-            <Mic className="h-4 w-4" />
+            <MicOff className="h-4 w-4" />
           )}
         </button>
-
-        <input
-          type="text"
-          value={input}
-          onChange={(e) => {
-            setInput(e.target.value);
-            if (e.target.value.length === 1) {
-              void window.aether.precaptureScreen();
-            }
-          }}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey) {
-              e.preventDefault();
-              handleSend();
-            }
-          }}
-          placeholder={placeholder}
-          className="min-w-0 flex-1 bg-transparent text-sm text-white placeholder-slate-400 outline-none"
-        />
-
-        {isBusy ? (
-          <div className="flex items-center gap-1.5">
-            {isPaused ? (
-              <button
-                type="button"
-                onClick={onResume}
-                title="Resume"
-                className="flex h-8 items-center gap-1 rounded-xl bg-emerald-500/20 px-2.5 text-xs font-semibold text-emerald-200 transition hover:bg-emerald-500/30"
-              >
-                <Play className="h-3.5 w-3.5" />
-                Resume
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={onPause}
-                title="Pause"
-                className="flex h-8 w-8 items-center justify-center rounded-xl bg-white/10 text-slate-200 transition hover:bg-white/20"
-              >
-                <Pause className="h-3.5 w-3.5" />
-              </button>
-            )}
+      )}
+      {isBusy ? (
+        <div className="flex items-center gap-1.5">
+          {isPaused && !awaitingReply ? (
             <button
               type="button"
-              onClick={onStop}
-              title="Emergency Stop (Esc ×2)"
-              className="flex h-8 items-center gap-1.5 rounded-xl bg-rose-500 px-3 text-xs font-bold text-white shadow-[0_0_18px_rgba(244,63,94,0.45)] transition hover:bg-rose-400"
+              onClick={onResume}
+              title="Resume"
+              className="flex h-8 items-center gap-1 rounded-xl bg-emerald-500/20 px-2.5 text-xs font-semibold text-emerald-200 transition hover:bg-emerald-500/30"
             >
-              <Square className="h-3 w-3 fill-current" />
-              Stop
+              <Play className="h-3.5 w-3.5" />
+              Lanjut
             </button>
-          </div>
-        ) : (
+          ) : status === 'running' ? (
+            <button
+              type="button"
+              onClick={onPause}
+              title="Pause"
+              className="flex h-8 w-8 items-center justify-center rounded-xl bg-white/10 text-slate-200 transition hover:bg-white/20"
+            >
+              <Pause className="h-3.5 w-3.5" />
+            </button>
+          ) : null}
           <button
             type="button"
-            onClick={handleSend}
-            disabled={!input.trim()}
-            className="flex h-9 items-center gap-1.5 rounded-xl bg-gradient-to-r from-sky-400 via-indigo-400 to-purple-400 px-3.5 text-xs font-bold text-slate-950 shadow-lg transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-40"
+            onClick={onStop}
+            title="Emergency Stop (Esc ×2)"
+            className="flex h-8 items-center gap-1.5 rounded-xl bg-rose-500 px-3 text-xs font-bold text-white shadow-[0_0_18px_rgba(244,63,94,0.45)] transition hover:bg-rose-400"
           >
-            <Send className="h-3.5 w-3.5" />
-            Run
-          </button>
-        )}
-      </div>
-
-      {/* Mode segmented bar + Speed badge */}
-      <div className="flex items-center justify-between gap-2 px-0.5">
-        <div className="flex items-center gap-1.5">
-          <div className="flex items-center gap-1 rounded-xl bg-white/6 p-0.5">
-            {MODES.map((m) => {
-              const active = mode === m.id;
-              return (
-                <button
-                  key={m.id}
-                  type="button"
-                  title={m.hint}
-                  onClick={() => onModeChange(m.id)}
-                  className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] font-semibold transition ${
-                    active
-                      ? m.id === 'autopilot'
-                        ? 'bg-indigo-500/35 text-indigo-100 ring-1 ring-indigo-400/50'
-                        : m.id === 'guide'
-                          ? 'bg-cyan-500/30 text-cyan-100 ring-1 ring-cyan-400/50'
-                          : 'bg-emerald-500/30 text-emerald-100 ring-1 ring-emerald-400/50'
-                      : 'text-slate-400 hover:text-slate-200'
-                  }`}
-                >
-                  {m.icon}
-                  {m.label}
-                </button>
-              );
-            })}
-          </div>
-
-          <button
-            type="button"
-            onClick={onSpeedCycle}
-            title="Click to cycle execution speed (Turbo / Balanced / Careful)"
-            className={`flex items-center gap-1 rounded-lg px-2 py-1 text-[10px] font-bold uppercase transition ${
-              speed === 'turbo'
-                ? 'bg-amber-400/20 text-amber-200 ring-1 ring-amber-400/40'
-                : speed === 'balanced'
-                  ? 'bg-sky-500/15 text-sky-200'
-                  : 'bg-white/8 text-slate-300'
-            }`}
-          >
-            <Gauge className="h-3 w-3" />
-            {speed}
+            <Square className="h-3 w-3 fill-current" />
+            Stop
           </button>
         </div>
-
-        <span className="truncate text-[10px] text-slate-400">
-          {micNote ? (
-            <span className="text-amber-300">{micNote}</span>
-          ) : (
-            'Esc ×2 stop · Move mouse to take over'
-          )}
-        </span>
-      </div>
+      ) : (
+        <button
+          type="button"
+          onClick={handleSend}
+          disabled={!ready || starting || (!recording && !input.trim())}
+          aria-label={recording ? 'Kirim rekaman' : 'Jalankan'}
+          title={recording ? 'Kirim rekaman (Enter)' : 'Jalankan (Enter)'}
+          className="flex size-8 shrink-0 items-center justify-center rounded-[10px] bg-sky-300 text-slate-950 hover:bg-sky-200 disabled:opacity-50"
+        >
+          <ArrowUp className="size-[18px]" strokeWidth={2.5} />
+        </button>
+      )}
     </div>
   );
 }

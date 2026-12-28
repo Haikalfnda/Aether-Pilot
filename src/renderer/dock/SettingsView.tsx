@@ -51,9 +51,43 @@ export function SettingsView({
   const providerCfg = settings.providers[selectedProvider.id] || {};
 
   const updateProviderField = async (
-    field: 'apiKey' | 'baseUrl' | 'model',
+    field: 'apiKey' | 'baseUrl' | 'model' | 'liveModel',
     value: string
   ) => {
+    // OpenSky-style smart API key recognition when user pastes a key!
+    if (field === 'apiKey' && value.trim().length > 12) {
+      const k = value.trim();
+      const detected =
+        k.startsWith('AIza')
+          ? 'gemini'
+          : k.startsWith('sk-ant-')
+            ? 'anthropic'
+            : k.startsWith('sk-or-')
+              ? 'openrouter'
+              : k.startsWith('gsk_')
+                ? 'groq'
+                : k.startsWith('xai-')
+                  ? 'xai'
+                  : k.startsWith('sk-proj-')
+                    ? 'openai'
+                    : null;
+      if (detected && detected !== selectedProvider.id && providers.some((p) => p.id === detected)) {
+        setSelectedId(detected);
+        await onSave({
+          activeProviderId: detected,
+          providers: {
+            [detected]: {
+              ...(settings.providers[detected] || {}),
+              apiKey: k
+            }
+          }
+        });
+        setSavedFlash(true);
+        setTimeout(() => setSavedFlash(false), 1400);
+        return;
+      }
+    }
+
     await onSave({
       providers: {
         [selectedProvider.id]: {
@@ -266,6 +300,43 @@ export function SettingsView({
               </div>
             </div>
             {syncNote && <p className="text-[10px] text-sky-300/90">{syncNote}</p>}
+
+            {/* Live Conversation WebSocket Mode (Gemini Live / OpenAI Realtime / OpenRouter Live) */}
+            {selectedProvider.supportsLiveConversation && (
+              <div className="rounded-lg border border-sky-400/25 bg-sky-500/10 p-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <div className="text-[11px] font-bold text-sky-100">
+                      Live Conversation (Real-Time WebSocket)
+                    </div>
+                    <p className="text-[10px] text-sky-200/75">
+                      Streams live voice + 1 FPS screen directly for instant Skydive-speed replies.
+                    </p>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={settings.liveConversation}
+                    onChange={(e) => void onSave({ liveConversation: e.target.checked })}
+                    className="h-4 w-4 accent-sky-400"
+                  />
+                </div>
+                {settings.liveConversation && selectedProvider.liveModels && (
+                  <div className="mt-2">
+                    <select
+                      value={providerCfg.liveModel || selectedProvider.defaultLiveModel || ''}
+                      onChange={(e) => void updateProviderField('liveModel', e.target.value)}
+                      className="w-full rounded-lg border border-white/12 bg-slate-950 px-2 py-1 text-xs text-white outline-none focus:border-sky-400"
+                    >
+                      {selectedProvider.liveModels.map((lm) => (
+                        <option key={lm.id} value={lm.id}>
+                          {lm.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Base URL */}
             <div>

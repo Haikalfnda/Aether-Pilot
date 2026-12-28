@@ -1,6 +1,6 @@
 {
   "name": "aether-pilot",
-  "version": "1.2.2",
+  "version": "2.0.0",
   "description": "Open-source Skydive-style real-time desktop AI copilot & computer-use plugin platform supporting Gemini, Claude, OpenAI, OpenRouter, Groq, Ollama, and custom AI plugins.",
   "main": "./out/main/index.js",
   "author": {

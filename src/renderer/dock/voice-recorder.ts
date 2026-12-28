@@ -93,6 +93,7 @@ export class SkydiveVoiceRecorder {
   private chunks: Float32Array[] = [];
   private sampleRate = 48000;
   private active = false;
+  private cancelled = false;
   private peakRms = 0;
   private speechStartedAt = 0;
   private lastVoiceAt = 0;
@@ -107,9 +108,10 @@ export class SkydiveVoiceRecorder {
   }
 
   async start(): Promise<void> {
-    if (this.active) return;
+    if (this.active || this.cancelled) return;
 
-    this.stream = await navigator.mediaDevices.getUserMedia({
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: false,
       audio: {
         echoCancellation: true,
         noiseSuppression: true,
@@ -118,10 +120,17 @@ export class SkydiveVoiceRecorder {
       }
     });
 
+    // Permission may arrive after the user has already switched the microphone off.
+    if (this.cancelled) {
+      stream.getAudioTracks().forEach(track => track.stop());
+      return;
+    }
+    this.stream = stream;
     const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     this.audioCtx = new AudioCtx();
     if (this.audioCtx.state === 'suspended') {
       await this.audioCtx.resume();
+      if (this.cancelled) return;
     }
     this.sampleRate = this.audioCtx.sampleRate;
     const source = this.audioCtx.createMediaStreamSource(this.stream);
@@ -188,8 +197,8 @@ export class SkydiveVoiceRecorder {
     }, 120);
   }
 
-  private stopInternal(): AudioInputPayload | null {
-    if (!this.active) return null;
+  private stopInternal(discard = false): AudioInputPayload | null {
+    if (!this.active && !this.stream && !this.audioCtx) return null;
     this.active = false;
     if (this.silenceTimer !== null) {
       clearInterval(this.silenceTimer);
@@ -203,7 +212,7 @@ export class SkydiveVoiceRecorder {
     this.processor = null;
 
     if (this.stream) {
-      this.stream.getTracks().forEach((t) => t.stop());
+      this.stream.getAudioTracks().forEach((t) => t.stop());
       this.stream = null;
     }
     if (this.audioCtx) {
@@ -212,7 +221,8 @@ export class SkydiveVoiceRecorder {
     }
     this.callbacks.onLevel(0);
 
-    if (this.chunks.length === 0 || this.peakRms < 0.0025) {
+    if (discard || this.chunks.length === 0 || this.peakRms < 0.0025) {
+      this.chunks = [];
       return null;
     }
 
@@ -234,6 +244,7 @@ export class SkydiveVoiceRecorder {
   }
 
   cancel(): void {
-    this.stopInternal();
+    this.cancelled = true;
+    this.stopInternal(true);
   }
 }
