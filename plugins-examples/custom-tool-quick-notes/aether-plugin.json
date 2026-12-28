@@ -1,0 +1,27 @@
+{
+  "id": "community.tool.quick-notes",
+  "name": "Quick Notes & Capture Plugin",
+  "version": "1.0.0",
+  "author": "Aether Pilot Examples",
+  "description": "Example external Tool Plugin allowing Aether Pilot to save structured notes extracted from your screen to ~/aether-notes.md.",
+  "kind": "tool",
+  "entry": "index.js",
+  "defaultEnabled": true,
+  "tools": [
+    {
+      "name": "save_note",
+      "description": "Appends a timestamped markdown note to the user's ~/aether-notes.md scratchpad.",
+      "riskLevel": "safe",
+      "parameters": {
+        "title": { "type": "string", "description": "Short note heading", "required": true },
+        "content": { "type": "string", "description": "Note body extracted from screen", "required": true }
+      }
+    },
+    {
+      "name": "read_notes",
+      "description": "Reads the latest notes saved in ~/aether-notes.md.",
+      "riskLevel": "safe",
+      "parameters": {}
+    }
+  ]
+}
