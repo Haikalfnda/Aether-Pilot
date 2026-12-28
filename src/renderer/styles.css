@@ -1,0 +1,115 @@
+@import "tailwindcss";
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  background: transparent !important;
+  overflow: hidden;
+  font-family: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
+  color: #f1f5f9;
+  -webkit-font-smoothing: antialiased;
+}
+
+.drag-region {
+  -webkit-app-region: drag;
+}
+
+.no-drag {
+  -webkit-app-region: no-drag;
+}
+
+/* Glassmorphic Obsidian Surface */
+.aether-glass {
+  background: linear-gradient(155deg, rgba(13, 17, 29, 0.92), rgba(9, 12, 22, 0.96));
+  backdrop-filter: blur(22px) saturate(140%);
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  box-shadow:
+    0 20px 55px rgba(2, 6, 23, 0.72),
+    0 0 0 1px rgba(56, 189, 248, 0.08) inset,
+    0 1px 0 rgba(255, 255, 255, 0.08) inset;
+}
+
+.aether-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.aether-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.aether-scroll::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.25);
+  border-radius: 999px;
+}
+
+.aether-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.45);
+}
+
+/* HUD Screen Perimeter Glow */
+@keyframes hudPulse {
+  0%,
+  100% {
+    opacity: 0.78;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.hud-frame-active {
+  animation: hudPulse 2.4s ease-in-out infinite;
+}
+
+/* Ghost Cursor Click Ripple */
+@keyframes rippleExpand {
+  0% {
+    transform: translate(-50%, -50%) scale(0.25);
+    opacity: 0.95;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(2.8);
+    opacity: 0;
+  }
+}
+
+.cursor-ripple {
+  animation: rippleExpand 0.65s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes floatPointer {
+  0%,
+  100% {
+    transform: translate(0, 0);
+  }
+  50% {
+    transform: translate(-6px, -6px);
+  }
+}
+
+.guide-arrow-bounce {
+  animation: floatPointer 1.2s ease-in-out infinite;
+}
+
+@keyframes voiceWave {
+  0%,
+  100% {
+    transform: scaleY(0.45);
+  }
+  50% {
+    transform: scaleY(1.2);
+  }
+}
+
+.voice-bar {
+  animation: voiceWave 0.65s ease-in-out infinite;
+}
