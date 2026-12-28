@@ -15,6 +15,7 @@ export const IPC = {
   SAVE_SETTINGS: 'aether:save-settings',
   GET_PROVIDERS: 'aether:get-providers',
   TEST_PROVIDER: 'aether:test-provider',
+  LIST_PROVIDER_MODELS: 'aether:list-provider-models',
   GET_DISPLAYS: 'aether:get-displays',
 
   AGENT_START: 'aether:agent-start',
@@ -52,6 +53,7 @@ export interface AetherBridgeAPI {
   saveSettings(partial: Partial<AppSettings>): Promise<AppSettings>;
   getProviders(): Promise<ProviderDefinition[]>;
   testProvider(providerId: string): Promise<ConnectionTestResult>;
+  fetchLiveModels(providerId: string): Promise<{ ok: boolean; models: string[]; message: string }>;
   getDisplays(): Promise<DisplayInfo[]>;
 
   startAgent(req: StartAgentRequest): Promise<void>;

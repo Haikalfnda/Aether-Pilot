@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { app, safeStorage } from 'electron';
-import { DEFAULT_SETTINGS } from '../shared/providers';
+import { DEFAULT_SETTINGS, LEGACY_MODEL_MIGRATIONS } from '../shared/providers';
 import type { AppSettings, ProviderUserConfig } from '../shared/types';
 
 const ENV_KEY_MAP: Record<string, string[]> = {
@@ -61,9 +61,14 @@ export class ConfigStore {
         const mergedProviders: Record<string, ProviderUserConfig> = { ...base.providers };
         if (raw.providers) {
           for (const [id, cfg] of Object.entries(raw.providers)) {
+            const migratedModel =
+              cfg.model && LEGACY_MODEL_MIGRATIONS[cfg.model]
+                ? LEGACY_MODEL_MIGRATIONS[cfg.model]
+                : cfg.model;
             mergedProviders[id] = {
               ...mergedProviders[id],
               ...cfg,
+              model: migratedModel ?? mergedProviders[id]?.model,
               apiKey: decryptSecret(cfg.apiKey)
             };
           }

@@ -7,6 +7,7 @@ const api: AetherBridgeAPI = {
   saveSettings: (partial: Partial<AppSettings>) => ipcRenderer.invoke(IPC.SAVE_SETTINGS, partial),
   getProviders: () => ipcRenderer.invoke(IPC.GET_PROVIDERS),
   testProvider: (providerId: string) => ipcRenderer.invoke(IPC.TEST_PROVIDER, providerId),
+  fetchLiveModels: (providerId: string) => ipcRenderer.invoke(IPC.LIST_PROVIDER_MODELS, providerId),
   getDisplays: () => ipcRenderer.invoke(IPC.GET_DISPLAYS),
 
   startAgent: (req: StartAgentRequest) => ipcRenderer.invoke(IPC.AGENT_START, req),

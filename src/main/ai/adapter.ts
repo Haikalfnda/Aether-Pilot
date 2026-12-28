@@ -28,6 +28,12 @@ export interface PlanStepRequest {
   signal?: AbortSignal;
 }
 
+export interface LiveModelsResult {
+  ok: boolean;
+  models: string[];
+  message: string;
+}
+
 export interface ProviderAdapter {
   planStep(req: PlanStepRequest): Promise<AgentPlanResponse>;
   testConnection(params: {
@@ -36,6 +42,11 @@ export interface ProviderAdapter {
     model: string;
     customHeaders?: Record<string, string>;
   }): Promise<ConnectionTestResult>;
+  listModels?(params: {
+    apiKey: string;
+    baseUrl: string;
+    customHeaders?: Record<string, string>;
+  }): Promise<LiveModelsResult>;
 }
 
 export function buildUserTurnPrompt(req: PlanStepRequest): string {

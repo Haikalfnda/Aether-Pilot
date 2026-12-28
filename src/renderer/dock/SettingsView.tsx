@@ -8,6 +8,7 @@ import {
   KeyRound,
   Loader2,
   Monitor,
+  RefreshCw,
   ShieldCheck,
   Sparkles,
   Wifi,
@@ -40,6 +41,9 @@ export function SettingsView({
   const [showKey, setShowKey] = useState(false);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<ConnectionTestResult | null>(null);
+  const [syncingModels, setSyncingModels] = useState(false);
+  const [liveModelsByProvider, setLiveModelsByProvider] = useState<Record<string, string[]>>({});
+  const [syncNote, setSyncNote] = useState<string | null>(null);
   const [savedFlash, setSavedFlash] = useState(false);
 
   const selectedProvider =
@@ -65,7 +69,25 @@ export function SettingsView({
   const activateProvider = async (providerId: string) => {
     setSelectedId(providerId);
     setTestResult(null);
+    setSyncNote(null);
     await onSave({ activeProviderId: providerId });
+  };
+
+  const handleFetchLiveModels = async () => {
+    setSyncingModels(true);
+    setSyncNote(null);
+    try {
+      const res = await window.aether.fetchLiveModels(selectedProvider.id);
+      if (res.ok && res.models.length > 0) {
+        setLiveModelsByProvider((prev) => ({
+          ...prev,
+          [selectedProvider.id]: res.models
+        }));
+      }
+      setSyncNote(res.message);
+    } finally {
+      setSyncingModels(false);
+    }
   };
 
   const handleTest = async () => {
@@ -181,31 +203,55 @@ export function SettingsView({
             {/* Model selector + custom override */}
             <div className="grid grid-cols-2 gap-2">
               <div>
-                <label className="mb-1 block text-[11px] font-medium text-slate-300">
-                  Preset Vision Model
+                <label className="mb-1 flex items-center justify-between text-[11px] font-medium text-slate-300">
+                  <span>Vision Model</span>
+                  <button
+                    type="button"
+                    onClick={() => void handleFetchLiveModels()}
+                    disabled={syncingModels}
+                    title="Fetch live models directly from this provider's /models API"
+                    className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-semibold text-sky-300 hover:bg-sky-500/15 disabled:opacity-50"
+                  >
+                    <RefreshCw className={`h-2.5 w-2.5 ${syncingModels ? 'animate-spin' : ''}`} />
+                    Sync Live
+                  </button>
                 </label>
-                <select
-                  value={
-                    selectedProvider.models.some(
-                      (m) => m.id === (providerCfg.model || selectedProvider.defaultModel)
-                    )
-                      ? providerCfg.model || selectedProvider.defaultModel
-                      : '__custom__'
-                  }
-                  onChange={(e) => {
-                    if (e.target.value !== '__custom__') {
-                      void updateProviderField('model', e.target.value);
-                    }
-                  }}
-                  className="w-full rounded-lg border border-white/12 bg-slate-950 px-2 py-1.5 text-xs text-white outline-none focus:border-sky-400"
-                >
-                  {selectedProvider.models.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.label}
-                    </option>
-                  ))}
-                  <option value="__custom__">Custom model ID...</option>
-                </select>
+                {(() => {
+                  const liveList = liveModelsByProvider[selectedProvider.id] || [];
+                  const presetIds = new Set(selectedProvider.models.map((m) => m.id));
+                  const extraLive = liveList.filter((id) => !presetIds.has(id));
+                  const currentModel = providerCfg.model || selectedProvider.defaultModel;
+                  const knownModel = presetIds.has(currentModel) || extraLive.includes(currentModel);
+                  return (
+                    <select
+                      value={knownModel ? currentModel : '__custom__'}
+                      onChange={(e) => {
+                        if (e.target.value !== '__custom__') {
+                          void updateProviderField('model', e.target.value);
+                        }
+                      }}
+                      className="w-full rounded-lg border border-white/12 bg-slate-950 px-2 py-1.5 text-xs text-white outline-none focus:border-sky-400"
+                    >
+                      <optgroup label="Recommended 2026 Models">
+                        {selectedProvider.models.map((m) => (
+                          <option key={m.id} value={m.id}>
+                            {m.label}
+                          </option>
+                        ))}
+                      </optgroup>
+                      {extraLive.length > 0 && (
+                        <optgroup label={`Live Synced (${extraLive.length})`}>
+                          {extraLive.map((id) => (
+                            <option key={id} value={id}>
+                              {id}
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
+                      <option value="__custom__">Custom model ID...</option>
+                    </select>
+                  );
+                })()}
               </div>
               <div>
                 <label className="mb-1 block text-[11px] font-medium text-slate-300">
@@ -219,6 +265,7 @@ export function SettingsView({
                 />
               </div>
             </div>
+            {syncNote && <p className="text-[10px] text-sky-300/90">{syncNote}</p>}
 
             {/* Base URL */}
             <div>

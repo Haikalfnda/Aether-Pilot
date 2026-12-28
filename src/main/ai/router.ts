@@ -8,7 +8,7 @@ import type {
 } from '../../shared/types';
 import type { ConfigStore } from '../config-store';
 import type { PluginManager } from '../plugins/plugin-manager';
-import type { HistorySummaryItem, PlanStepRequest } from './adapter';
+import type { HistorySummaryItem, LiveModelsResult, PlanStepRequest } from './adapter';
 import { AnthropicAdapter } from './anthropic-adapter';
 import { GeminiAdapter } from './gemini-adapter';
 import { OpenAICompatibleAdapter } from './openai-compat-adapter';
@@ -168,6 +168,26 @@ export class AIRouter {
       case 'openai-compatible':
       default:
         return this.openaiCompat.testConnection(testParams);
+    }
+  }
+
+  async listLiveModels(providerId: string): Promise<LiveModelsResult> {
+    const resolved = this.resolveProvider(providerId);
+    const params = {
+      apiKey: resolved.apiKey,
+      baseUrl: resolved.baseUrl,
+      customHeaders: resolved.customHeaders
+    };
+
+    switch (resolved.def.protocol) {
+      case 'gemini':
+        return this.gemini.listModels(params);
+      case 'anthropic':
+        return this.anthropic.listModels(params);
+      case 'openai-compatible':
+      case 'plugin':
+      default:
+        return this.openaiCompat.listModels(params);
     }
   }
 }

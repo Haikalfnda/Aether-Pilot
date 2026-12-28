@@ -175,6 +175,9 @@ async function bootstrap(): Promise<void> {
   ipcMain.handle(IPC.TEST_PROVIDER, (_evt, providerId: string) =>
     aiRouter.testConnection(providerId)
   );
+  ipcMain.handle(IPC.LIST_PROVIDER_MODELS, (_evt, providerId: string) =>
+    aiRouter.listLiveModels(providerId)
+  );
   ipcMain.handle(IPC.GET_DISPLAYS, () => listDisplays());
 
   ipcMain.handle(IPC.AGENT_START, (_evt, req: StartAgentRequest) => {

@@ -41,20 +41,22 @@ Plug in **Google Gemini**, **Anthropic Claude**, **OpenRouter (100+ models)**, *
 
 ---
 
-## 🤖 Supported AI Providers
+## 🤖 Supported AI Providers (Latest 2026 APIs + Live Model Sync)
 
-| Provider | Vision | Voice Input | Local / Cloud | Default Model |
+| Provider | Vision | Voice Input | API Spec / Notes | Default Model |
 | :--- | :---: | :---: | :---: | :--- |
-| **Google Gemini** | ✅ | ✅ Native Audio | Cloud | `gemini-2.5-flash` |
-| **Anthropic Claude** | ✅ | via Groq/OpenAI STT | Cloud | `claude-sonnet-4-5-20250929` |
-| **OpenRouter** | ✅ | via Groq/OpenAI STT | Cloud (100+ models) | `google/gemini-2.5-flash` |
-| **Groq Cloud** | ✅ | ✅ Whisper Turbo | Cloud (Ultra Fast) | `meta-llama/llama-4-scout-17b-16e-instruct` |
-| **OpenAI** | ✅ | ✅ Whisper | Cloud | `gpt-4.1` |
-| **xAI Grok** | ✅ | via Groq/OpenAI STT | Cloud | `grok-2-vision-latest` |
-| **Ollama** | ✅ | — | **100% Local & Free** | `qwen2.5vl:7b` |
+| **Google Gemini** | ✅ | ✅ Native Audio | **Interactions API** (`/v1beta/interactions`, 1M ctx) | `gemini-3.5-flash-lite` |
+| **Anthropic Claude** | ✅ | via Groq/OpenAI STT | `anthropic-version: 2026-10-21`, Bearer Auth | `claude-sonnet-5-6` |
+| **OpenRouter** | ✅ | via Groq/OpenAI STT | 100+ frontier & open vision models | `google/gemini-4-hydrogen` |
+| **Groq Cloud** | ✅ | ✅ Whisper Turbo | LPU low-latency multimodal | `qwen/qwen3.8-27b` |
+| **OpenAI** | ✅ | ✅ Whisper | GPT-6 family (`max_completion_tokens`) | `gpt-6.1-terra` |
+| **xAI Grok** | ✅ | via Groq/OpenAI STT | Grok 4.7 / 4.6 multimodal (500K ctx) | `grok-4.7` |
+| **Ollama** | ✅ | — | **100% Local & Free** (Qwen3-VL GUI agent) | `qwen3-vl:8b` |
 | **LM Studio** | ✅ | — | **100% Local & Free** | `local-model` |
-| **Custom OpenAI-Compatible** | ✅ | Optional | Self-hosted / Cloud | Editable |
-| **Provider Plugins** | ✅ | Optional | Extensible | Defined in `aether-plugin.json` |
+| **Custom OpenAI-Compatible** | ✅ | Optional | Self-hosted / Cloud + **Sync Live Models** | `Qwen/Qwen3-VL-235B-A22B-Instruct` |
+| **Provider Plugins** | ✅ | Optional | Extensible via `aether-plugin.json` | Plugin-defined |
+
+> **Live Model Sync:** Click **Sync Live** next to the model picker in **APIs** to fetch the latest live `/models` catalog directly from your chosen provider at any time.
 
 ---
 

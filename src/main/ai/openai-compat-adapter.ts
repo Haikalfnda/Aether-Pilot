@@ -8,9 +8,21 @@ import {
   normalizeBaseUrl,
   parseAgentPlanResponse,
   parseHttpError,
+  type LiveModelsResult,
   type PlanStepRequest,
   type ProviderAdapter
 } from './adapter';
+
+function usesMaxCompletionTokens(baseUrl: string, model: string): boolean {
+  const m = model.toLowerCase();
+  return (
+    baseUrl.includes('api.openai.com') ||
+    /^gpt-[56]/.test(m) ||
+    /^o[134]/.test(m) ||
+    m.includes('/gpt-6') ||
+    m.includes('/gpt-5')
+  );
+}
 
 export class OpenAICompatibleAdapter implements ProviderAdapter {
   private buildHeaders(
@@ -42,10 +54,10 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
       baseUrl.includes('localhost') ||
       baseUrl.includes('0.0.0.0');
 
+    const modernTokenParam = usesMaxCompletionTokens(baseUrl, req.model);
+
     const payload: Record<string, unknown> = {
       model: req.model,
-      temperature: 0.2,
-      max_tokens: 1400,
       messages: [
         { role: 'system', content: req.systemPrompt },
         {
@@ -64,6 +76,13 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
       ]
     };
 
+    if (modernTokenParam) {
+      payload.max_completion_tokens = 2400;
+    } else {
+      payload.max_tokens = 1800;
+      payload.temperature = 0.2;
+    }
+
     if (!isLocal) {
       payload.response_format = { type: 'json_object' };
     }
@@ -75,9 +94,10 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
       signal: req.signal
     });
 
-    // Some OpenAI-compatible vision endpoints reject response_format: json_object — retry cleanly without it
-    if (res.status === 400 && payload.response_format) {
+    // Gracefully strip strict fields (response_format / temperature) if an endpoint rejects them with 400
+    if (res.status === 400 && (payload.response_format || payload.temperature !== undefined)) {
       delete payload.response_format;
+      delete payload.temperature;
       res = await fetch(endpoint, {
         method: 'POST',
         headers,
@@ -105,6 +125,38 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
       : String(rawContent || '');
 
     return parseAgentPlanResponse(outputText, req.mode);
+  }
+
+  async listModels(params: {
+    apiKey: string;
+    baseUrl: string;
+    customHeaders?: Record<string, string>;
+  }): Promise<LiveModelsResult> {
+    try {
+      const baseUrl = normalizeBaseUrl(params.baseUrl);
+      const headers = this.buildHeaders(baseUrl, params.apiKey, params.customHeaders);
+      const res = await fetch(`${baseUrl}/models`, { headers });
+      const body = await res.text();
+      if (!res.ok) {
+        return { ok: false, models: [], message: parseHttpError(res.status, body) };
+      }
+      const data = JSON.parse(body) as { data?: Array<{ id?: string }> };
+      const models = (data.data || [])
+        .map((m) => m.id || '')
+        .filter(Boolean)
+        .slice(0, 150);
+      return {
+        ok: true,
+        models,
+        message: `Synced ${models.length} live models from ${new URL(baseUrl).host}.`
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        models: [],
+        message: `Failed to fetch live models: ${err instanceof Error ? err.message : String(err)}`
+      };
+    }
   }
 
   async transcribeAudio(params: {
@@ -156,16 +208,23 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
     const start = Date.now();
     const baseUrl = normalizeBaseUrl(params.baseUrl);
     const headers = this.buildHeaders(baseUrl, params.apiKey, params.customHeaders);
+    const modernTokenParam = usesMaxCompletionTokens(baseUrl, params.model);
+
+    const bodyPayload: Record<string, unknown> = {
+      model: params.model,
+      messages: [{ role: 'user', content: 'Reply with OK' }]
+    };
+    if (modernTokenParam) {
+      bodyPayload.max_completion_tokens = 16;
+    } else {
+      bodyPayload.max_tokens = 16;
+    }
 
     try {
       const res = await fetch(`${baseUrl}/chat/completions`, {
         method: 'POST',
         headers,
-        body: JSON.stringify({
-          model: params.model,
-          max_tokens: 10,
-          messages: [{ role: 'user', content: 'Reply with OK' }]
-        })
+        body: JSON.stringify(bodyPayload)
       });
       const body = await res.text();
       const latencyMs = Date.now() - start;
