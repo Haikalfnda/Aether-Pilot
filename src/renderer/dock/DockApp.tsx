@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import {
   Activity,
+  Eye,
+  EyeOff,
   GripHorizontal,
   Minus,
   Plug,
@@ -14,6 +16,7 @@ import type {
   AppSettings,
   AudioInputPayload,
   DisplayInfo,
+  ExecutionSpeed,
   LoadedPluginInfo,
   ProviderDefinition
 } from '../../shared/types';
@@ -21,6 +24,7 @@ import { CommandBar } from './CommandBar';
 import { PluginsView } from './PluginsView';
 import { SettingsView } from './SettingsView';
 import { TimelinePanel } from './TimelinePanel';
+import { useLiveVision } from './useLiveVision';
 
 type ActiveTab = 'compact' | 'timeline' | 'settings' | 'plugins';
 
@@ -36,6 +40,8 @@ const INITIAL_RUN: AgentRunState = {
   steps: []
 };
 
+const SPEED_CYCLE: ExecutionSpeed[] = ['turbo', 'balanced', 'careful'];
+
 export function DockApp() {
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [providers, setProviders] = useState<ProviderDefinition[]>([]);
@@ -43,6 +49,8 @@ export function DockApp() {
   const [plugins, setPlugins] = useState<LoadedPluginInfo[]>([]);
   const [runState, setRunState] = useState<AgentRunState>(INITIAL_RUN);
   const [tab, setTab] = useState<ActiveTab>('compact');
+
+  const liveVision = useLiveVision(settings.targetDisplayId);
 
   const refreshMeta = async () => {
     const [s, p, d, pl, st] = await Promise.all([
@@ -75,11 +83,10 @@ export function DockApp() {
     return unsub;
   }, []);
 
-  // Dynamically resize transparent Dock window to match expanded/compact state
   useEffect(() => {
     const sizes: Record<ActiveTab, [number, number]> = {
-      compact: [680, 140],
-      timeline: [680, 448],
+      compact: [690, 142],
+      timeline: [690, 456],
       settings: [740, 560],
       plugins: [720, 510]
     };
@@ -101,9 +108,22 @@ export function DockApp() {
     void handleSaveSettings({ mode });
   };
 
+  const handleSpeedCycle = () => {
+    const idx = SPEED_CYCLE.indexOf(settings.speed);
+    const next = SPEED_CYCLE[(idx + 1) % SPEED_CYCLE.length];
+    void handleSaveSettings({ speed: next });
+  };
+
   const handleSubmit = (goal: string, audio?: AudioInputPayload) => {
+    // Grab live screen frame synchronously in ~5ms for instant 0ms first-step vision!
+    const liveFrameBase64 = liveVision.grabFrameBase64() || undefined;
     setTab('timeline');
-    void window.aether.startAgent({ goal, mode: settings.mode, audio });
+    void window.aether.startAgent({
+      goal,
+      mode: settings.mode,
+      audio,
+      liveFrameBase64
+    });
   };
 
   const toggleTab = (target: ActiveTab) => {
@@ -112,6 +132,9 @@ export function DockApp() {
 
   return (
     <div className="flex h-full w-full p-2">
+      {/* Hidden continuous live screen video feed (~6ms instant frame grabber) */}
+      <video ref={liveVision.videoRef} muted playsInline className="hidden" />
+
       <div className="aether-glass flex h-full w-full flex-col rounded-2xl px-3.5 py-2.5">
         {/* Top bar (draggable) */}
         <div className="drag-region mb-2 flex items-center justify-between gap-2">
@@ -120,17 +143,45 @@ export function DockApp() {
               <Sparkles className="h-3.5 w-3.5" />
             </div>
             <span className="text-xs font-bold tracking-wide text-white">Aether Pilot</span>
-            <span className="text-[10px] text-slate-500">|</span>
+
+            {/* Live Screen Vision indicator pill */}
+            <button
+              type="button"
+              onClick={() => void liveVision.toggleLive()}
+              title={
+                liveVision.isLive
+                  ? `Live Screen Vision ACTIVE (${liveVision.resolution}) — ~6ms instant capture. Click to pause.`
+                  : liveVision.error || 'Live Screen Vision paused — click to enable live stream'
+              }
+              className={`no-drag flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold transition ${
+                liveVision.isLive
+                  ? 'bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-400/40'
+                  : 'bg-white/8 text-slate-400 hover:bg-white/15'
+              }`}
+            >
+              {liveVision.isLive ? (
+                <>
+                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
+                  <Eye className="h-3 w-3" />
+                  LIVE
+                </>
+              ) : (
+                <>
+                  <EyeOff className="h-3 w-3" />
+                  OFF
+                </>
+              )}
+            </button>
 
             {/* Quick inline AI Provider switcher */}
             <select
               value={settings.activeProviderId}
               onChange={(e) => void handleSaveSettings({ activeProviderId: e.target.value })}
-              className="no-drag cursor-pointer rounded-lg border border-white/10 bg-white/[0.06] px-2 py-0.5 text-[11px] font-semibold text-sky-200 outline-none hover:bg-white/12"
+              className="no-drag max-w-[205px] cursor-pointer truncate rounded-lg border border-white/10 bg-white/[0.06] px-2 py-0.5 text-[11px] font-semibold text-sky-200 outline-none hover:bg-white/12"
             >
               {providers.map((p) => (
                 <option key={p.id} value={p.id} className="bg-slate-950 text-white">
-                  {p.shortName} · {(settings.providers[p.id]?.model || p.defaultModel).slice(0, 26)}
+                  {p.shortName} · {(settings.providers[p.id]?.model || p.defaultModel).slice(0, 24)}
                 </option>
               ))}
             </select>
@@ -197,8 +248,10 @@ export function DockApp() {
         {/* Always-accessible Skydive Command Bar */}
         <CommandBar
           mode={settings.mode}
+          speed={settings.speed}
           status={runState.status}
           onModeChange={handleModeChange}
+          onSpeedCycle={handleSpeedCycle}
           onSubmit={handleSubmit}
           onStop={() => void window.aether.stopAgent()}
           onPause={() => void window.aether.pauseAgent()}

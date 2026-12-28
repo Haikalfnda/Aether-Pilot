@@ -9,6 +9,16 @@ const api: AetherBridgeAPI = {
   testProvider: (providerId: string) => ipcRenderer.invoke(IPC.TEST_PROVIDER, providerId),
   fetchLiveModels: (providerId: string) => ipcRenderer.invoke(IPC.LIST_PROVIDER_MODELS, providerId),
   getDisplays: () => ipcRenderer.invoke(IPC.GET_DISPLAYS),
+  getScreenSource: () => ipcRenderer.invoke(IPC.GET_SCREEN_SOURCE),
+  precaptureScreen: () => ipcRenderer.invoke(IPC.PRECAPTURE_SCREEN),
+  onLiveFrameRequest: (cb: (requestId: string) => void) => {
+    const listener = (_evt: Electron.IpcRendererEvent, requestId: string) => cb(requestId);
+    ipcRenderer.on(IPC.CAPTURE_LIVE_FRAME_REQ, listener);
+    return () => ipcRenderer.off(IPC.CAPTURE_LIVE_FRAME_REQ, listener);
+  },
+  sendLiveFrameResponse: (requestId: string, base64Jpeg: string | null) => {
+    ipcRenderer.send(IPC.CAPTURE_LIVE_FRAME_RES, requestId, base64Jpeg);
+  },
 
   startAgent: (req: StartAgentRequest) => ipcRenderer.invoke(IPC.AGENT_START, req),
   stopAgent: (reason?: string) => ipcRenderer.invoke(IPC.AGENT_STOP, reason),

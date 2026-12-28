@@ -100,6 +100,7 @@ export class AIRouter {
     history: HistorySummaryItem[];
     userFeedback?: string;
     audio?: AudioInputPayload;
+    previousInteractionId?: string;
     signal?: AbortSignal;
   }): Promise<AgentPlanResponse> {
     const resolved = this.resolveProvider(params.providerId);
@@ -112,6 +113,7 @@ export class AIRouter {
       history: params.history,
       userFeedback: params.userFeedback,
       audio: params.audio,
+      previousInteractionId: params.previousInteractionId,
       apiKey: resolved.apiKey,
       baseUrl: resolved.baseUrl,
       model: resolved.model,

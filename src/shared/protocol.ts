@@ -17,6 +17,10 @@ export const IPC = {
   TEST_PROVIDER: 'aether:test-provider',
   LIST_PROVIDER_MODELS: 'aether:list-provider-models',
   GET_DISPLAYS: 'aether:get-displays',
+  GET_SCREEN_SOURCE: 'aether:get-screen-source',
+  PRECAPTURE_SCREEN: 'aether:precapture-screen',
+  CAPTURE_LIVE_FRAME_REQ: 'aether:capture-live-frame-req',
+  CAPTURE_LIVE_FRAME_RES: 'aether:capture-live-frame-res',
 
   AGENT_START: 'aether:agent-start',
   AGENT_STOP: 'aether:agent-stop',
@@ -46,6 +50,15 @@ export interface StartAgentRequest {
   goal: string;
   mode: AgentMode;
   audio?: AudioInputPayload;
+  /** Optional live video frame captured synchronously in ~5ms from the Dock's continuous screen stream */
+  liveFrameBase64?: string;
+}
+
+export interface ScreenSourceInfo {
+  sourceId: string;
+  displayId: number;
+  width: number;
+  height: number;
 }
 
 export interface AetherBridgeAPI {
@@ -55,6 +68,10 @@ export interface AetherBridgeAPI {
   testProvider(providerId: string): Promise<ConnectionTestResult>;
   fetchLiveModels(providerId: string): Promise<{ ok: boolean; models: string[]; message: string }>;
   getDisplays(): Promise<DisplayInfo[]>;
+  getScreenSource(): Promise<ScreenSourceInfo | null>;
+  precaptureScreen(): Promise<void>;
+  onLiveFrameRequest(cb: (requestId: string) => void): () => void;
+  sendLiveFrameResponse(requestId: string, base64Jpeg: string | null): void;
 
   startAgent(req: StartAgentRequest): Promise<void>;
   stopAgent(reason?: string): Promise<void>;

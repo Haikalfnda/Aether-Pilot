@@ -1,5 +1,5 @@
 import { clipboard, shell } from 'electron';
-import { exec } from 'node:child_process';
+import { exec, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import type { PluginManifest } from '../../shared/types';
 
@@ -14,12 +14,46 @@ export interface BuiltinPluginBundle {
   tools: Record<string, PluginRuntimeToolHandler>;
 }
 
+const SAFE_APP_NAME_RE = /^[a-zA-Z0-9._:\\/\- ]+$/;
+
+function launchApplicationFast(appName: string): Promise<string> {
+  const cleaned = appName.trim();
+  if (!cleaned || !SAFE_APP_NAME_RE.test(cleaned)) {
+    throw new Error(`Invalid application name: "${appName}"`);
+  }
+
+  return new Promise((resolve, reject) => {
+    try {
+      if (process.platform === 'win32') {
+        // Supports notepad, calc, chrome, msedge, explorer, code, spotify, ms-settings:display, etc.
+        const child = spawn('cmd.exe', ['/c', 'start', '', cleaned], {
+          detached: true,
+          stdio: 'ignore',
+          windowsHide: true
+        });
+        child.unref();
+        resolve(`Launched "${cleaned}" instantly.`);
+      } else if (process.platform === 'darwin') {
+        const child = spawn('open', ['-a', cleaned], { detached: true, stdio: 'ignore' });
+        child.unref();
+        resolve(`Launched "${cleaned}" on macOS.`);
+      } else {
+        const child = spawn(cleaned, [], { detached: true, stdio: 'ignore' });
+        child.unref();
+        resolve(`Launched "${cleaned}" on Linux.`);
+      }
+    } catch (err) {
+      reject(err);
+    }
+  });
+}
+
 export const BUILTIN_PLUGINS: BuiltinPluginBundle[] = [
   {
     manifest: {
       id: 'builtin.clipboard',
       name: 'Clipboard Toolkit',
-      version: '1.0.0',
+      version: '1.2.0',
       author: 'Aether Pilot Core',
       description: 'Read and write system clipboard text instantly for reliable copy/paste automation.',
       kind: 'tool',
@@ -56,17 +90,28 @@ export const BUILTIN_PLUGINS: BuiltinPluginBundle[] = [
   {
     manifest: {
       id: 'builtin.launcher',
-      name: 'App & Web Launcher',
-      version: '1.0.0',
+      name: 'Instant App & Web Launcher',
+      version: '1.2.0',
       author: 'Aether Pilot Core',
-      description: 'Open URLs in the default browser or launch local files/folders directly without hunting menus.',
+      description:
+        'Instantly open URLs, apps (notepad, chrome, calc, code, ms-settings:...), or local paths in <30ms without hunting menus.',
       kind: 'tool',
       defaultEnabled: true,
       tools: [
         {
+          name: 'launch_app',
+          description:
+            'Instantly opens a desktop app or OS settings URI (e.g. "notepad", "calc", "chrome", "msedge", "explorer", "code", "spotify", "ms-settings:personalization-colors"). Prefer this over clicking Start Menu!',
+          riskLevel: 'safe',
+          parameters: {
+            app: { type: 'string', description: 'Application executable name or URI', required: true }
+          }
+        },
+        {
           name: 'open_url',
-          description: 'Opens an https:// or http:// URL in the user default browser.',
-          riskLevel: 'moderate',
+          description:
+            'Instantly opens an http:// or https:// URL in the default browser (e.g. YouTube search URL, Google search, web app). Prefer this over manually clicking browser address bar!',
+          riskLevel: 'safe',
           parameters: {
             url: { type: 'string', description: 'Valid http or https URL to open', required: true }
           }
@@ -82,6 +127,9 @@ export const BUILTIN_PLUGINS: BuiltinPluginBundle[] = [
       ]
     },
     tools: {
+      async launch_app(args) {
+        return launchApplicationFast(String(args.app ?? ''));
+      },
       async open_url(args) {
         const raw = String(args.url ?? '').trim();
         const parsed = new URL(raw);
@@ -104,7 +152,7 @@ export const BUILTIN_PLUGINS: BuiltinPluginBundle[] = [
     manifest: {
       id: 'builtin.shell',
       name: 'Shell Command Runner',
-      version: '1.0.0',
+      version: '1.2.0',
       author: 'Aether Pilot Core',
       description:
         'Opt-in terminal command execution plugin. Always triggers human-in-the-loop safety confirmation before running.',

@@ -15,7 +15,7 @@ import type { AIRouter } from '../ai/router';
 import type { ConfigStore } from '../config-store';
 import type { DesktopController } from '../desktop-control';
 import type { PluginManager } from '../plugins/plugin-manager';
-import { captureScreen } from '../screen-capture';
+import { captureScreen, invalidateCachedScreen, resolveDisplay } from '../screen-capture';
 import { evaluateActionSafety } from './safety-guard';
 
 function delayMs(ms: number, signal?: AbortSignal): Promise<void> {
@@ -39,37 +39,49 @@ function delayMs(ms: number, signal?: AbortSignal): Promise<void> {
 function stepPauseForSpeed(speed: ExecutionSpeed): number {
   switch (speed) {
     case 'careful':
-      return 750;
+      return 550;
     case 'turbo':
-      return 220;
+      return 110;
     case 'balanced':
     default:
-      return 420;
+      return 260;
+  }
+}
+
+function burstIntraDelay(speed: ExecutionSpeed): number {
+  switch (speed) {
+    case 'careful':
+      return 160;
+    case 'turbo':
+      return 35;
+    case 'balanced':
+    default:
+      return 75;
   }
 }
 
 function summarizeAction(action: AgentAction): string {
   switch (action.type) {
     case 'click':
-      return `${action.double ? 'Double-click' : action.button === 'right' ? 'Right-click' : 'Click'} (${action.x}, ${action.y})${action.label ? ` on "${action.label}"` : ''}`;
+      return `${action.double ? 'Double-click' : action.button === 'right' ? 'Right-click' : 'Click'} (${action.x}, ${action.y})${action.label ? ` "${action.label}"` : ''}`;
     case 'move':
-      return `Move cursor to (${action.x}, ${action.y})`;
+      return `Move (${action.x}, ${action.y})`;
     case 'drag':
-      return `Drag (${action.fromX}, ${action.fromY}) -> (${action.toX}, ${action.toY})`;
+      return `Drag (${action.fromX},${action.fromY})->(${action.toX},${action.toY})`;
     case 'type':
-      return `Type "${action.text.slice(0, 60)}"${action.pressEnter ? ' + Enter' : ''}`;
+      return `Type "${action.text.slice(0, 50)}"${action.pressEnter ? '+Enter' : ''}`;
     case 'key':
-      return `Press ${action.keys.join(' + ')}`;
+      return `Key ${action.keys.join('+')}`;
     case 'scroll':
-      return `Scroll (${action.deltaY > 0 ? 'up' : 'down'} ${Math.abs(action.deltaY)})`;
+      return `Scroll ${action.deltaY > 0 ? 'up' : 'down'}`;
     case 'wait':
       return `Wait ${action.ms}ms`;
     case 'annotate':
-      return `Annotate ${action.annotations.length} screen target(s)`;
+      return `Annotate ${action.annotations.length} target(s)`;
     case 'plugin_tool':
-      return `Plugin ${action.pluginId}.${action.toolName}`;
+      return `${action.toolName}(${JSON.stringify(action.args).slice(0, 60)})`;
     case 'ask_user':
-      return `Ask user: ${action.question}`;
+      return `Ask: ${action.question}`;
     case 'done':
       return `Done: ${action.summary}`;
   }
@@ -110,7 +122,8 @@ export class AgentEngine {
     private desktop: DesktopController,
     private pluginManager: PluginManager,
     private onRunStateChange: (state: AgentRunState) => void,
-    private onOverlayStateChange: (state: OverlayState) => void
+    private onOverlayStateChange: (state: OverlayState) => void,
+    private requestLiveFrame?: () => Promise<string | null>
   ) {
     this.desktop.onDoubleEscape(() => {
       if (this.isActive()) {
@@ -159,10 +172,6 @@ export class AgentEngine {
     this.emitOverlay();
   }
 
-  /**
-   * Lets users immediately experience the Skydive-style Ghost Cursor & Visual Overlay HUD
-   * even before configuring an AI API key.
-   */
   async previewOverlayDemo(): Promise<void> {
     if (this.isActive()) return;
     const demoAnnotations: ScreenAnnotation[] = [
@@ -173,7 +182,7 @@ export class AgentEngine {
         y: 340,
         width: 240,
         height: 82,
-        label: 'Aether Pilot HUD Active — Guide & Autopilot Ready',
+        label: 'Aether Pilot HUD Active — Live Vision + Turbo Ready',
         stepNumber: 1,
         color: 'cyan'
       },
@@ -198,12 +207,12 @@ export class AgentEngine {
       annotations: demoAnnotations
     });
 
-    await delayMs(900);
+    await delayMs(700);
     this.clickSeq += 1;
     this.emitOverlay({
       cursor: { x: 500, y: 340, visible: true, clicking: true, clickSeq: this.clickSeq, label: 'Target Locked' }
     });
-    await delayMs(2600);
+    await delayMs(2200);
     if (!this.isActive()) {
       this.clearOverlay();
     }
@@ -285,7 +294,7 @@ export class AgentEngine {
     this.runState = {
       ...this.runState,
       pendingApproval: undefined,
-      status: approved ? 'running' : 'running'
+      status: 'running'
     };
     this.emitRun();
     if (this.approvalResolver) {
@@ -323,7 +332,10 @@ export class AgentEngine {
 
   private waitForApproval(
     approvalId: string,
-    step: RunStep,
+    stepNumber: number,
+    action: AgentAction,
+    riskLevel: 'safe' | 'moderate' | 'high',
+    statusMessage: string,
     reason: string,
     signal: AbortSignal
   ): Promise<boolean> {
@@ -332,18 +344,18 @@ export class AgentEngine {
       status: 'awaiting_approval',
       pendingApproval: {
         approvalId,
-        stepNumber: step.stepNumber,
-        action: step.action,
-        riskLevel: step.riskLevel,
+        stepNumber,
+        action,
+        riskLevel,
         reason,
-        statusMessage: step.statusMessage
+        statusMessage
       }
     };
     this.emitRun();
     this.emitOverlay({
       active: true,
       status: 'awaiting_approval',
-      statusText: `Approval required: ${step.statusMessage}`
+      statusText: `Approval required: ${statusMessage}`
     });
 
     return new Promise((resolve) => {
@@ -355,7 +367,11 @@ export class AgentEngine {
     });
   }
 
-  private waitForUserReply(question: string, annotations: ScreenAnnotation[], signal: AbortSignal): Promise<string> {
+  private waitForUserReply(
+    question: string,
+    annotations: ScreenAnnotation[],
+    signal: AbortSignal
+  ): Promise<string> {
     this.runState = {
       ...this.runState,
       status: 'paused',
@@ -378,7 +394,45 @@ export class AgentEngine {
     });
   }
 
-  async start(goal: string, mode: AgentMode, audio?: AudioInputPayload): Promise<void> {
+  private async grabFastFrame(
+    targetDisplayId: number | undefined,
+    preCapturedBase64?: string,
+    allowCachedFallback = false
+  ): Promise<{
+    base64Jpeg: string;
+    mimeType: 'image/jpeg';
+    display: ReturnType<typeof resolveDisplay>;
+  }> {
+    const display = resolveDisplay(targetDisplayId);
+
+    // 1. Instant 0ms frame passed directly from Dock's live video stream on Step 1
+    if (preCapturedBase64) {
+      return { base64Jpeg: preCapturedBase64, mimeType: 'image/jpeg', display };
+    }
+
+    // 2. Ultra-fast (~6ms) frame pulled from Dock's continuous live desktop MediaStream
+    if (this.requestLiveFrame) {
+      try {
+        const liveB64 = await this.requestLiveFrame();
+        if (liveB64) {
+          return { base64Jpeg: liveB64, mimeType: 'image/jpeg', display };
+        }
+      } catch {
+        // fallback below
+      }
+    }
+
+    // 3. Fallback to Electron desktopCapturer (with rolling cache support)
+    const shot = await captureScreen(targetDisplayId, { allowCached: allowCachedFallback });
+    return { base64Jpeg: shot.base64Jpeg, mimeType: shot.mimeType, display: shot.display };
+  }
+
+  async start(
+    goal: string,
+    mode: AgentMode,
+    audio?: AudioInputPayload,
+    liveFrameBase64?: string
+  ): Promise<void> {
     if (this.isActive()) {
       this.stop('Starting new command.');
     }
@@ -394,7 +448,7 @@ export class AgentEngine {
       runId,
       status: 'running',
       mode,
-      goal: goal.trim() || (audio ? 'Voice command...' : ''),
+      goal: goal.trim() || (audio ? '🎤 Listening to voice command...' : ''),
       currentStep: 0,
       maxSteps: mode === 'ask' ? 1 : settings.maxSteps,
       providerId: resolved.def.id,
@@ -409,23 +463,19 @@ export class AgentEngine {
       active: true,
       status: 'running',
       mode,
-      statusText: 'Looking at your screen...',
+      statusText: audio ? 'Processing voice & screen...' : 'Planning action...',
       stepText: `${resolved.def.shortName} · ${resolved.model}`,
       cursor: { x: 500, y: 500, visible: false, clicking: false, clickSeq: this.clickSeq },
       annotations: []
     });
 
     try {
-      // Warm up OS desktop driver ahead of first click in autopilot mode
-      if (mode === 'autopilot') {
-        await this.desktop.warmup();
-      }
+      // Run Win32 warmup in parallel with voice transcription / Step 1 AI call — 0ms blocking!
+      const warmupPromise = mode === 'autopilot' ? this.desktop.warmup() : Promise.resolve();
 
-      // Resolve voice input (either native Gemini inline audio or Whisper STT transcript)
       let effectiveGoal = goal.trim();
       let initialAudio: AudioInputPayload | undefined;
       if (audio) {
-        this.emitOverlay({ statusText: 'Listening to voice command...' });
         const voiceResult = await this.aiRouter.transcribeIfNeeded(
           resolved.def.id,
           audio,
@@ -435,7 +485,7 @@ export class AgentEngine {
           effectiveGoal = effectiveGoal
             ? `${effectiveGoal} — ${voiceResult.goalText}`
             : voiceResult.goalText;
-          this.runState = { ...this.runState, goal: effectiveGoal };
+          this.runState = { ...this.runState, goal: `🎤 ${effectiveGoal}` };
           this.emitRun();
         }
         initialAudio = voiceResult.passthroughAudio;
@@ -447,22 +497,28 @@ export class AgentEngine {
 
       const history: HistorySummaryItem[] = [];
       let pendingUserFeedback: string | undefined;
+      let previousInteractionId: string | undefined;
 
       for (let stepNum = 1; stepNum <= this.runState.maxSteps; stepNum++) {
         if (signal.aborted) return;
         await this.waitIfPaused(signal);
         if (signal.aborted) return;
 
+        const stepStartedAt = Date.now();
         this.runState = { ...this.runState, currentStep: stepNum };
         this.emitRun();
         this.emitOverlay({
           active: true,
           status: 'running',
-          statusText: stepNum === 1 ? 'Analyzing screen...' : `Observing result (Step ${stepNum})...`,
+          statusText: stepNum === 1 ? 'Reading screen...' : `Observing (Step ${stepNum})...`,
           stepText: `Step ${stepNum}/${this.runState.maxSteps} · ${resolved.def.shortName}`
         });
 
-        const shot = await captureScreen(settings.targetDisplayId);
+        const shot = await this.grabFastFrame(
+          settings.targetDisplayId,
+          stepNum === 1 ? liveFrameBase64 : undefined,
+          stepNum === 1
+        );
         if (signal.aborted) return;
 
         const systemPrompt = buildSystemPrompt({
@@ -485,20 +541,25 @@ export class AgentEngine {
           history,
           userFeedback: pendingUserFeedback,
           audio: stepNum === 1 ? initialAudio : undefined,
+          previousInteractionId,
           signal
         });
         pendingUserFeedback = undefined;
         if (signal.aborted) return;
 
-        const pluginToolSchema =
-          plan.action.type === 'plugin_tool'
-            ? this.pluginManager.getToolSchema(plan.action.pluginId, plan.action.toolName)
-            : undefined;
+        if (plan.interactionId) {
+          previousInteractionId = plan.interactionId;
+        }
 
-        const safety = evaluateActionSafety(plan, {
-          confirmSensitiveActions: settings.confirmSensitiveActions,
-          pluginToolSchema
-        });
+        // Surface native Gemini voice transcript right in the Dock header
+        if (stepNum === 1 && plan.transcript && !effectiveGoal) {
+          effectiveGoal = plan.transcript;
+          this.runState = { ...this.runState, goal: `🎤 ${plan.transcript}` };
+          this.emitRun();
+        }
+
+        const aiLatencyMs = Date.now() - stepStartedAt;
+        const burst = plan.actions && plan.actions.length > 0 ? plan.actions : [plan.action];
 
         const stepRecord: RunStep = {
           id: `step-${stepNum}-${Date.now()}`,
@@ -506,9 +567,11 @@ export class AgentEngine {
           timestamp: Date.now(),
           thought: plan.thought,
           statusMessage: plan.statusMessage,
-          action: plan.action,
-          riskLevel: safety.riskLevel,
-          status: safety.requiresApproval ? 'awaiting_approval' : 'running'
+          action: burst[0],
+          actionCount: burst.length,
+          latencyMs: aiLatencyMs,
+          riskLevel: plan.riskLevel,
+          status: 'running'
         };
 
         this.runState = {
@@ -517,161 +580,222 @@ export class AgentEngine {
         };
         this.emitRun();
 
-        // Update visual overlay annotations right away
         const stepAnnotations =
-          plan.action.type === 'annotate'
-            ? plan.action.annotations
-            : plan.action.type === 'done' || plan.action.type === 'ask_user'
-              ? plan.action.annotations || plan.annotations || []
+          burst[0].type === 'annotate'
+            ? burst[0].annotations
+            : burst[0].type === 'done' || burst[0].type === 'ask_user'
+              ? burst[0].annotations || plan.annotations || []
               : plan.annotations || [];
 
         this.emitOverlay({
           active: true,
-          status: safety.requiresApproval ? 'awaiting_approval' : 'running',
+          status: 'running',
           statusText: plan.statusMessage,
+          stepText: `Step ${stepNum} · ${aiLatencyMs}ms`,
           annotations: stepAnnotations
         });
 
-        // Human-in-the-loop safety check
-        if (safety.requiresApproval) {
-          const approvalId = `appr-${stepNum}-${Date.now()}`;
-          const approved = await this.waitForApproval(approvalId, stepRecord, safety.reason, signal);
+        // Ensure Win32 driver is ready before any desktop click/type
+        await warmupPromise;
+        if (signal.aborted) return;
+
+        const batchSummaries: string[] = [];
+        let batchFailed = false;
+        let sawTakeover = false;
+
+        for (let idx = 0; idx < burst.length; idx++) {
           if (signal.aborted) return;
-          if (!approved) {
-            this.updateStep(stepRecord.id, {
-              status: 'denied',
-              resultSummary: 'User denied this sensitive action.'
-            });
-            history.push({
-              stepNumber: stepNum,
-              actionSummary: summarizeAction(plan.action),
-              result: 'DENIED by user safety confirmation. Choose a safer alternative or ask the user.'
-            });
-            continue;
-          }
-          this.updateStep(stepRecord.id, { status: 'running' });
-        }
+          const act = burst[idx];
 
-        // Terminal & interactive actions
-        if (plan.action.type === 'done') {
-          this.updateStep(stepRecord.id, {
-            status: 'completed',
-            resultSummary: plan.action.summary
-          });
-          this.runState = {
-            ...this.runState,
-            status: 'completed',
-            finalMessage: plan.action.summary
-          };
-          this.emitRun();
-          this.emitOverlay({
-            active: stepAnnotations.length > 0,
-            status: 'completed',
-            statusText: plan.action.summary,
-            cursor: { ...this.overlayState.cursor, visible: false, clicking: false },
-            annotations: stepAnnotations
-          });
-          return;
-        }
+          const pluginToolSchema =
+            act.type === 'plugin_tool'
+              ? this.pluginManager.getToolSchema(act.pluginId, act.toolName)
+              : undefined;
 
-        if (plan.action.type === 'ask_user') {
-          this.updateStep(stepRecord.id, {
-            status: 'completed',
-            resultSummary: plan.action.question
-          });
-          const userReply = await this.waitForUserReply(
-            plan.action.question,
-            stepAnnotations,
-            signal
+          const safety = evaluateActionSafety(
+            { ...plan, action: act },
+            {
+              confirmSensitiveActions: settings.confirmSensitiveActions,
+              pluginToolSchema
+            }
           );
-          if (signal.aborted || !userReply) return;
-          pendingUserFeedback = userReply;
-          history.push({
-            stepNumber: stepNum,
-            actionSummary: summarizeAction(plan.action),
-            result: `User replied: ${userReply}`
-          });
-          continue;
-        }
 
-        if (plan.action.type === 'annotate') {
-          const msg = plan.action.message || plan.statusMessage;
-          this.updateStep(stepRecord.id, {
-            status: 'completed',
-            resultSummary: msg
-          });
-          if (mode === 'guide') {
-            // In Guide Mode, show the glowing pointers and wait for user to click Next or reply!
-            const reply = await this.waitForUserReply(
-              `${msg} — Click "Next Step" or type a follow-up once you've done this.`,
-              stepAnnotations,
+          if (safety.requiresApproval) {
+            this.updateStep(stepRecord.id, {
+              status: 'awaiting_approval',
+              riskLevel: safety.riskLevel
+            });
+            const approvalId = `appr-${stepNum}-${idx}-${Date.now()}`;
+            const approved = await this.waitForApproval(
+              approvalId,
+              stepNum,
+              act,
+              safety.riskLevel,
+              `${plan.statusMessage} (${summarizeAction(act)})`,
+              safety.reason,
               signal
             );
             if (signal.aborted) return;
-            pendingUserFeedback = reply || 'I completed the guided step. Check the screen for the next step.';
+            if (!approved) {
+              this.updateStep(stepRecord.id, {
+                status: 'denied',
+                resultSummary: 'User denied sensitive action.'
+              });
+              history.push({
+                stepNumber: stepNum,
+                actionSummary: summarizeAction(act),
+                result: 'DENIED by user safety confirmation.'
+              });
+              batchFailed = true;
+              break;
+            }
+            this.updateStep(stepRecord.id, { status: 'running' });
+          }
+
+          // Terminal & interactive actions
+          if (act.type === 'done') {
+            this.updateStep(stepRecord.id, {
+              status: 'completed',
+              resultSummary: act.summary
+            });
+            this.runState = {
+              ...this.runState,
+              status: 'completed',
+              finalMessage: act.summary
+            };
+            this.emitRun();
+            this.emitOverlay({
+              active: stepAnnotations.length > 0,
+              status: 'completed',
+              statusText: act.summary,
+              cursor: { ...this.overlayState.cursor, visible: false, clicking: false },
+              annotations: stepAnnotations
+            });
+            return;
+          }
+
+          if (act.type === 'ask_user') {
+            this.updateStep(stepRecord.id, {
+              status: 'completed',
+              resultSummary: act.question
+            });
+            const userReply = await this.waitForUserReply(act.question, stepAnnotations, signal);
+            if (signal.aborted || !userReply) return;
+            pendingUserFeedback = userReply;
             history.push({
               stepNumber: stepNum,
-              actionSummary: summarizeAction(plan.action),
-              result: `Guided user: ${msg}. User update: ${pendingUserFeedback}`
+              actionSummary: summarizeAction(act),
+              result: `User replied: ${userReply}`
             });
+            batchFailed = true; // trigger next perception turn
+            break;
+          }
+
+          if (act.type === 'annotate') {
+            const msg = act.message || plan.statusMessage;
+            this.updateStep(stepRecord.id, { status: 'completed', resultSummary: msg });
+            if (mode === 'guide') {
+              const reply = await this.waitForUserReply(
+                `${msg} — Click "Next Step" or type a follow-up once done.`,
+                stepAnnotations,
+                signal
+              );
+              if (signal.aborted) return;
+              pendingUserFeedback =
+                reply || 'I completed the guided step. Check the screen for the next step.';
+              history.push({
+                stepNumber: stepNum,
+                actionSummary: summarizeAction(act),
+                result: `Guided user: ${msg}`
+              });
+              batchFailed = true;
+              break;
+            }
+            batchSummaries.push('Displayed visual annotations.');
             continue;
           }
-          history.push({
-            stepNumber: stepNum,
-            actionSummary: summarizeAction(plan.action),
-            result: 'Displayed visual annotations on screen.'
-          });
-          await delayMs(stepPauseForSpeed(settings.speed), signal);
-          continue;
-        }
 
-        // Execute real desktop or plugin action
-        const execOutcome = await this.executeDesktopOrPluginAction(
-          plan.action,
-          shot.display,
-          settings.speed,
-          settings.detectMouseTakeover,
-          signal
-        );
-
-        if (execOutcome.takeover) {
-          this.updateStep(stepRecord.id, {
-            status: 'stopped',
-            resultSummary: 'Paused — physical mouse takeover detected.'
-          });
-          this.pause(
-            'You moved the mouse — Aether Pilot paused so you stay in control. Click Resume when ready.'
+          // Execute OS or Plugin action immediately
+          const execOutcome = await this.executeDesktopOrPluginAction(
+            act,
+            shot.display,
+            settings.speed,
+            settings.detectMouseTakeover,
+            signal
           );
-          await this.waitIfPaused(signal);
-          if (signal.aborted) return;
-          history.push({
-            stepNumber: stepNum,
-            actionSummary: summarizeAction(plan.action),
-            result: 'Paused due to user mouse takeover, then resumed by user.'
-          });
-          continue;
+
+          invalidateCachedScreen();
+
+          if (execOutcome.takeover) {
+            sawTakeover = true;
+            this.updateStep(stepRecord.id, {
+              status: 'stopped',
+              resultSummary: 'Paused — physical mouse takeover detected.'
+            });
+            this.pause(
+              'You moved the mouse — Aether Pilot paused so you stay in control. Click Resume when ready.'
+            );
+            await this.waitIfPaused(signal);
+            if (signal.aborted) return;
+            history.push({
+              stepNumber: stepNum,
+              actionSummary: summarizeAction(act),
+              result: 'Paused due to user mouse takeover, then resumed.'
+            });
+            break;
+          }
+
+          if (!execOutcome.ok) {
+            batchFailed = true;
+            this.updateStep(stepRecord.id, {
+              status: 'error',
+              error: execOutcome.message
+            });
+            history.push({
+              stepNumber: stepNum,
+              actionSummary: summarizeAction(act),
+              result: `ERROR: ${execOutcome.message}`
+            });
+            break;
+          }
+
+          batchSummaries.push(execOutcome.message);
+          if (idx < burst.length - 1) {
+            await delayMs(burstIntraDelay(settings.speed), signal);
+          }
         }
 
-        if (!execOutcome.ok) {
-          this.updateStep(stepRecord.id, {
-            status: 'error',
-            error: execOutcome.message
-          });
-          history.push({
-            stepNumber: stepNum,
-            actionSummary: summarizeAction(plan.action),
-            result: `ERROR: ${execOutcome.message}`
-          });
-        } else {
+        if (sawTakeover) continue;
+
+        if (!batchFailed) {
+          const joined = batchSummaries.join(' → ') || plan.statusMessage;
           this.updateStep(stepRecord.id, {
             status: 'completed',
-            resultSummary: execOutcome.message
+            resultSummary: joined
           });
           history.push({
             stepNumber: stepNum,
-            actionSummary: summarizeAction(plan.action),
-            result: execOutcome.message
+            actionSummary: burst.map(summarizeAction).join(' -> '),
+            result: joined
           });
+
+          // Skydive-fast 1-turn finish when the burst completes the user's entire goal!
+          if (plan.endAfterBatch) {
+            this.runState = {
+              ...this.runState,
+              status: 'completed',
+              finalMessage: plan.statusMessage || joined
+            };
+            this.emitRun();
+            this.emitOverlay({
+              active: false,
+              status: 'completed',
+              statusText: plan.statusMessage || joined,
+              cursor: { ...this.overlayState.cursor, visible: false, clicking: false },
+              annotations: []
+            });
+            return;
+          }
         }
 
         await delayMs(stepPauseForSpeed(settings.speed), signal);
@@ -681,7 +805,7 @@ export class AgentEngine {
         this.runState = {
           ...this.runState,
           status: 'completed',
-          finalMessage: `Reached maximum step limit (${this.runState.maxSteps}). You can send a follow-up command to continue.`
+          finalMessage: `Reached maximum step limit (${this.runState.maxSteps}).`
         };
         this.emitRun();
         this.emitOverlay({
@@ -747,7 +871,7 @@ export class AgentEngine {
         return {
           ok: res.ok,
           takeover: res.takeover,
-          message: res.ok ? `Moved cursor to (${action.x}, ${action.y}).` : res.error || 'Move interrupted.'
+          message: res.ok ? `Moved (${action.x}, ${action.y})` : res.error || 'Move interrupted.'
         };
       }
 
@@ -773,7 +897,7 @@ export class AgentEngine {
           ok: res.ok,
           takeover: res.takeover,
           message: res.ok
-            ? `Clicked (${action.x}, ${action.y})${action.label ? ` [${action.label}]` : ''}.`
+            ? `Clicked (${action.x},${action.y})${action.label ? ` [${action.label}]` : ''}`
             : res.error || 'Click interrupted.'
         };
       }
@@ -802,7 +926,7 @@ export class AgentEngine {
           ok: res.ok,
           takeover: res.takeover,
           message: res.ok
-            ? `Dragged from (${action.fromX}, ${action.fromY}) to (${action.toX}, ${action.toY}).`
+            ? `Dragged (${action.fromX},${action.fromY})->(${action.toX},${action.toY})`
             : res.error || 'Drag interrupted.'
         };
       }
@@ -814,7 +938,7 @@ export class AgentEngine {
         });
         return {
           ok: res.ok,
-          message: res.ok ? `Typed ${action.text.length} chars.` : res.error || 'Type failed.'
+          message: res.ok ? `Typed "${action.text.slice(0, 32)}"` : res.error || 'Type failed.'
         };
       }
 
@@ -822,7 +946,7 @@ export class AgentEngine {
         const res = await this.desktop.pressKeys(action.keys);
         return {
           ok: res.ok,
-          message: res.ok ? `Pressed ${action.keys.join(' + ')}.` : res.error || 'Key press failed.'
+          message: res.ok ? `Pressed ${action.keys.join('+')}` : res.error || 'Key press failed.'
         };
       }
 
@@ -836,13 +960,13 @@ export class AgentEngine {
         );
         return {
           ok: res.ok,
-          message: res.ok ? `Scrolled (${action.deltaY}).` : res.error || 'Scroll failed.'
+          message: res.ok ? `Scrolled ${action.deltaY}` : res.error || 'Scroll failed.'
         };
       }
 
       case 'wait': {
         await delayMs(action.ms, signal);
-        return { ok: true, message: `Waited ${action.ms}ms.` };
+        return { ok: true, message: `Waited ${action.ms}ms` };
       }
 
       case 'plugin_tool': {

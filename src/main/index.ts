@@ -1,24 +1,27 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
   app,
   BrowserWindow,
+  desktopCapturer,
   dialog,
   globalShortcut,
   ipcMain,
   Menu,
   nativeImage,
+  session,
   shell,
   Tray
 } from 'electron';
-import { IPC, type StartAgentRequest } from '../shared/protocol';
+import { IPC, type ScreenSourceInfo, type StartAgentRequest } from '../shared/protocol';
 import type { AppSettings } from '../shared/types';
 import { AgentEngine } from './agent/agent-engine';
 import { AIRouter } from './ai/router';
 import { ConfigStore } from './config-store';
 import { DesktopController } from './desktop-control';
 import { PluginManager } from './plugins/plugin-manager';
-import { listDisplays } from './screen-capture';
+import { listDisplays, precaptureScreen, resolveDisplay } from './screen-capture';
 import {
   createDockWindow,
   createOverlayWindow,
@@ -31,6 +34,8 @@ let overlayWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let desktopController: DesktopController | null = null;
 let agentEngine: AgentEngine | null = null;
+
+const pendingLiveFrames = new Map<string, (frame: string | null) => void>();
 
 function resolveAssetPath(filename: string): string {
   const candidates = [
@@ -91,11 +96,9 @@ function registerHotkeys(toggleShortcut: string): void {
       toggleDockVisibility();
     });
   } catch {
-    // Fallback shortcut
     globalShortcut.register('Alt+Space', () => toggleDockVisibility());
   }
 
-  // Always-available emergency kill switch hotkey in addition to Win32 Double-Escape
   try {
     globalShortcut.register('CommandOrControl+Shift+Escape', () => {
       if (agentEngine?.isActive()) {
@@ -107,13 +110,71 @@ function registerHotkeys(toggleShortcut: string): void {
   }
 }
 
+function setupMediaPermissions(): void {
+  const allowed = new Set(['media', 'audioCapture', 'microphone', 'display-capture', 'desktop-capture']);
+  session.defaultSession.setPermissionCheckHandler((_wc, permission) => {
+    return allowed.has(permission);
+  });
+  session.defaultSession.setPermissionRequestHandler((_wc, permission, callback) => {
+    callback(allowed.has(permission));
+  });
+}
+
+function requestLiveFrameFromDock(timeoutMs = 350): Promise<string | null> {
+  if (!dockWindow || dockWindow.isDestroyed()) return Promise.resolve(null);
+  const reqId = crypto.randomUUID();
+  return new Promise<string | null>((resolve) => {
+    const timer = setTimeout(() => {
+      pendingLiveFrames.delete(reqId);
+      resolve(null);
+    }, timeoutMs);
+
+    pendingLiveFrames.set(reqId, (frame) => {
+      clearTimeout(timer);
+      pendingLiveFrames.delete(reqId);
+      resolve(frame);
+    });
+
+    dockWindow!.webContents.send(IPC.CAPTURE_LIVE_FRAME_REQ, reqId);
+  });
+}
+
+async function resolveScreenSource(targetDisplayId?: number): Promise<ScreenSourceInfo | null> {
+  const display = resolveDisplay(targetDisplayId);
+  const sources = await desktopCapturer.getSources({
+    types: ['screen'],
+    thumbnailSize: { width: 1, height: 1 },
+    fetchWindowIcons: false
+  });
+  if (sources.length === 0) return null;
+  const targetStr = String(display.id);
+  const matched =
+    sources.find((s) => s.display_id === targetStr) ||
+    sources.find((s) => s.id.includes(':0:')) ||
+    sources[0];
+
+  return {
+    sourceId: matched.id,
+    displayId: display.id,
+    width: display.bounds.width,
+    height: display.bounds.height
+  };
+}
+
 async function bootstrap(): Promise<void> {
+  setupMediaPermissions();
+
   const configStore = new ConfigStore();
   const settings = configStore.getSettings();
   const pluginsDir = path.join(app.getPath('userData'), 'plugins');
   const pluginManager = new PluginManager(pluginsDir, settings.enabledPlugins);
   const aiRouter = new AIRouter(configStore, pluginManager);
   desktopController = new DesktopController(app.getPath('userData'));
+
+  // Pre-warm Win32 C# SendInput worker immediately at app boot so first command has 0ms cold start!
+  void desktopController.warmup().catch(() => {
+    // will retry on first autopilot action if needed
+  });
 
   const preloadPath = path.join(__dirname, '../preload/index.js');
   const iconPath = resolveAssetPath(process.platform === 'win32' ? 'icon.ico' : 'icon.png');
@@ -139,13 +200,13 @@ async function bootstrap(): Promise<void> {
       if (overlayWindow && !overlayWindow.isDestroyed()) {
         overlayWindow.webContents.send(IPC.OVERLAY_STATE_EVENT, overlayState);
       }
-    }
+    },
+    () => requestLiveFrameFromDock()
   );
 
   setupTray(iconPath);
   registerHotkeys(settings.hotkeyToggle);
 
-  // Sync content protection on dock too if configured
   if (settings.hideHudFromVision) {
     try {
       dockWindow.setContentProtection(true);
@@ -154,7 +215,11 @@ async function bootstrap(): Promise<void> {
     }
   }
 
-  // Register IPC handlers
+  ipcMain.on(IPC.CAPTURE_LIVE_FRAME_RES, (_evt, reqId: string, base64Jpeg: string | null) => {
+    const resolver = pendingLiveFrames.get(reqId);
+    if (resolver) resolver(base64Jpeg);
+  });
+
   ipcMain.handle(IPC.GET_SETTINGS, () => configStore.getSettings());
   ipcMain.handle(IPC.SAVE_SETTINGS, (_evt, partial: Partial<AppSettings>) => {
     const updated = configStore.updateSettings(partial);
@@ -179,9 +244,15 @@ async function bootstrap(): Promise<void> {
     aiRouter.listLiveModels(providerId)
   );
   ipcMain.handle(IPC.GET_DISPLAYS, () => listDisplays());
+  ipcMain.handle(IPC.GET_SCREEN_SOURCE, () =>
+    resolveScreenSource(configStore.getSettings().targetDisplayId)
+  );
+  ipcMain.handle(IPC.PRECAPTURE_SCREEN, () => {
+    precaptureScreen(configStore.getSettings().targetDisplayId);
+  });
 
   ipcMain.handle(IPC.AGENT_START, (_evt, req: StartAgentRequest) => {
-    void agentEngine?.start(req.goal, req.mode, req.audio);
+    void agentEngine?.start(req.goal, req.mode, req.audio, req.liveFrameBase64);
   });
   ipcMain.handle(IPC.AGENT_STOP, (_evt, reason?: string) => {
     agentEngine?.stop(reason);

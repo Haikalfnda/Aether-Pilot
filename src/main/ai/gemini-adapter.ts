@@ -34,7 +34,10 @@ function extractInteractionText(json: InteractionResponse): string {
 
 /**
  * Google Gemini Adapter powered by the 2026 Interactions API (/v1beta/interactions)
- * with automatic fallback to generateContent for custom proxies or legacy gateways.
+ * - Uses minimal thinking_level for Skydive-grade sub-second desktop responsiveness
+ * - Supports native inline WAV audio + live screenshot in a single request
+ * - Supports server-side previous_interaction_id KV caching across steps
+ * - Falls back automatically to :generateContent if a custom gateway doesn't support /interactions
  */
 export class GeminiAdapter implements ProviderAdapter {
   private buildHeaders(apiKey: string, customHeaders?: Record<string, string>): Record<string, string> {
@@ -62,13 +65,12 @@ export class GeminiAdapter implements ProviderAdapter {
     if (req.audio?.base64) {
       parts.push({
         inline_data: {
-          mime_type: req.audio.mimeType || 'audio/webm',
+          mime_type: req.audio.mimeType || 'audio/wav',
           data: req.audio.base64
         }
       });
     }
 
-    // Note: Gemini 3.5+ / 4 models do not support custom temperature parameters.
     const res = await fetch(endpoint, {
       method: 'POST',
       headers: this.buildHeaders(req.apiKey, req.customHeaders),
@@ -125,31 +127,53 @@ export class GeminiAdapter implements ProviderAdapter {
       input.push({
         type: 'audio',
         data: req.audio.base64,
-        mime_type: req.audio.mimeType || 'audio/webm'
+        mime_type: req.audio.mimeType || 'audio/wav'
       });
     }
 
-    const res = await fetch(interactionsUrl, {
+    const payload: Record<string, unknown> = {
+      model: req.model,
+      system_instruction: req.systemPrompt,
+      input,
+      generation_config: {
+        thinking_level: 'minimal'
+      }
+    };
+
+    if (req.previousInteractionId) {
+      payload.previous_interaction_id = req.previousInteractionId;
+    }
+
+    let res = await fetch(interactionsUrl, {
       method: 'POST',
       headers: this.buildHeaders(req.apiKey, req.customHeaders),
-      body: JSON.stringify({
-        model: req.model,
-        system_instruction: req.systemPrompt,
-        input
-      }),
+      body: JSON.stringify(payload),
       signal: req.signal
     });
+
+    // If a specific model rejects thinking_level or previous_interaction_id, retry cleanly without them
+    if (res.status === 400 && (payload.generation_config || payload.previous_interaction_id)) {
+      delete payload.generation_config;
+      delete payload.previous_interaction_id;
+      res = await fetch(interactionsUrl, {
+        method: 'POST',
+        headers: this.buildHeaders(req.apiKey, req.customHeaders),
+        body: JSON.stringify(payload),
+        signal: req.signal
+      });
+    }
 
     const text = await res.text();
     if (res.ok) {
       const json = JSON.parse(text) as InteractionResponse;
       const outputText = extractInteractionText(json);
       if (outputText) {
-        return parseAgentPlanResponse(outputText, req.mode);
+        const plan = parseAgentPlanResponse(outputText, req.mode);
+        if (json.id) plan.interactionId = json.id;
+        return plan;
       }
     }
 
-    // Fallback to generateContent if a custom gateway doesn't implement /interactions yet
     if (res.status === 404 || res.status === 405 || res.status === 400) {
       return this.planViaGenerateContent(req);
     }
@@ -211,13 +235,13 @@ export class GeminiAdapter implements ProviderAdapter {
     }
     try {
       const baseUrl = normalizeBaseUrl(params.baseUrl);
-      // Primary: Interactions API
       const res = await fetch(`${baseUrl}/interactions`, {
         method: 'POST',
         headers: this.buildHeaders(params.apiKey, params.customHeaders),
         body: JSON.stringify({
           model: params.model,
-          input: 'Reply with OK'
+          input: 'Reply with OK',
+          generation_config: { thinking_level: 'minimal' }
         })
       });
       const body = await res.text();
@@ -231,8 +255,7 @@ export class GeminiAdapter implements ProviderAdapter {
         };
       }
 
-      // Fallback ping via generateContent for custom proxies
-      if (res.status === 404 || res.status === 405) {
+      if (res.status === 404 || res.status === 405 || res.status === 400) {
         const fbRes = await fetch(
           `${baseUrl}/models/${encodeURIComponent(params.model)}:generateContent`,
           {

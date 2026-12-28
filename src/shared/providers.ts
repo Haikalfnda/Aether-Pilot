@@ -304,7 +304,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     custom: { baseUrl: 'https://api.together.xyz/v1', model: 'Qwen/Qwen3-VL-235B-A22B-Instruct' }
   },
   mode: 'autopilot',
-  speed: 'balanced',
+  speed: 'turbo',
   maxSteps: 15,
   confirmSensitiveActions: true,
   detectMouseTakeover: true,

@@ -21,6 +21,7 @@ export interface PlanStepRequest {
   history: HistorySummaryItem[];
   userFeedback?: string;
   audio?: AudioInputPayload;
+  previousInteractionId?: string;
   apiKey: string;
   baseUrl: string;
   model: string;

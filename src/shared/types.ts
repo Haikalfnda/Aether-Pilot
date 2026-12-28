@@ -139,11 +139,19 @@ export type RiskLevel = 'safe' | 'moderate' | 'high';
 export interface AgentPlanResponse {
   thought: string;
   statusMessage: string;
+  transcript?: string;
   riskLevel: RiskLevel;
   riskReason?: string;
   requiresConfirmation?: boolean;
   annotations?: ScreenAnnotation[];
+  /** Primary action (always populated for backward compatibility) */
   action: AgentAction;
+  /** Optional multi-action burst executed rapidly in one roundtrip */
+  actions?: AgentAction[];
+  /** If true, finishes the run immediately after the burst succeeds without an extra LLM call */
+  endAfterBatch?: boolean;
+  /** Optional provider-side interaction ID for stateful caching (e.g. Gemini Interactions API) */
+  interactionId?: string;
 }
 
 export interface PendingApproval {
@@ -162,6 +170,8 @@ export interface RunStep {
   thought: string;
   statusMessage: string;
   action: AgentAction;
+  actionCount?: number;
+  latencyMs?: number;
   riskLevel: RiskLevel;
   status: 'running' | 'awaiting_approval' | 'completed' | 'denied' | 'error' | 'stopped';
   resultSummary?: string;

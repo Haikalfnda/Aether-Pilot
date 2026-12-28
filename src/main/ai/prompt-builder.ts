@@ -12,89 +12,65 @@ export interface PromptContext {
 
 export function buildSystemPrompt(ctx: PromptContext): string {
   const osLabel =
-    ctx.platform === 'win32'
-      ? 'Windows (use Ctrl for copy/paste/select-all, Win for Start/OS shortcuts)'
-      : ctx.platform === 'darwin'
-        ? 'macOS (use Cmd for copy/paste/select-all)'
-        : 'Linux (use Ctrl for copy/paste/select-all)';
+    ctx.platform === 'win32' ? 'Windows (Ctrl/Win)' : ctx.platform === 'darwin' ? 'macOS (Cmd)' : 'Linux (Ctrl)';
 
-  const pluginSection =
+  const pluginLines =
     ctx.pluginTools.length > 0
-      ? `\nENABLED PLUGIN TOOLS (invoke using action.type = "plugin_tool"):\n${ctx.pluginTools
+      ? `PLUGINS (action type "plugin_tool"):\n${ctx.pluginTools
           .map(
             (t) =>
-              `- pluginId: "${t.pluginId}", toolName: "${t.schema.name}" (${t.schema.description}) | risk=${t.schema.riskLevel || 'safe'} | args: ${JSON.stringify(t.schema.parameters)}`
+              `- ${t.pluginId}.${t.schema.name}(${Object.keys(t.schema.parameters).join(', ')}): ${t.schema.description}`
           )
-          .join('\n')}\n`
+          .join('\n')}`
       : '';
 
-  const modeRules =
+  const modeRule =
     ctx.mode === 'guide'
-      ? `MODE: GUIDE ME (NON-INTERACTIVE VISUAL COACHING)
-- NEVER click, type, drag, scroll, or press keys on the user's computer!
-- ONLY use action.type = "annotate", "ask_user", or "done".
-- Draw crisp visual overlays (box, arrow, spotlight, badge) pointing at the EXACT UI elements the user should click or look at, with concise numbered step instructions.`
+      ? 'MODE=GUIDE: NEVER click/type/press keys. ONLY return "annotate", "ask_user", or "done" with clear box/arrow/spotlight annotations.'
       : ctx.mode === 'ask'
-        ? `MODE: ASK SCREEN (VISUAL Q&A)
-- Answer the user's question directly based on the screenshot using action.type = "done" with a helpful, concise summary.
-- Include optional visual annotations (box/spotlight/badge) if pointing at specific parts of the screen makes your answer clearer.
-- NEVER move the mouse or type.`
-        : `MODE: AUTOPILOT (REAL-TIME DESKTOP CONTROL)
-- Execute one clear, accurate action per step to accomplish the user's goal as cleanly and quickly as possible.
-- Always include at least one visual annotation in "annotations" highlighting the exact UI target you are about to interact with so the user can follow along.
-- If an action is destructive, irreversible, financial, sends a message/email, deletes data, submits a form externally, enters credentials, or runs a shell command, you MUST set "riskLevel": "high" and "requiresConfirmation": true with a clear "riskReason".
-- When the goal is completely finished, return action.type = "done" with a concise summary.`;
+        ? 'MODE=ASK: Answer the question directly about the screenshot via action "done" (+ optional annotations). NEVER control mouse/keyboard.'
+        : `MODE=AUTOPILOT (FAST SKYDIVE EXECUTION):
+- Be FAST and DIRECT. Use "actions" array (1-6 chained actions) in ONE turn whenever actions are deterministic!
+  Examples:
+  * Open website/search -> plugin_tool builtin.launcher.open_url + "endAfterBatch": true (1 turn!)
+  * Open app & type -> [plugin_tool builtin.launcher.launch_app("notepad"), wait(450), type("hello")] + "endAfterBatch": true!
+  * Click search box & type -> [click(x,y), type("query", pressEnter:true)]!
+- Always prefer plugin_tool launch_app / open_url / keyboard shortcuts over slow Start Menu hunting.
+- Set "endAfterBatch": true when the returned burst completes the user's entire goal.
+- For destructive/financial/send-message/password/shell actions, set riskLevel:"high" and requiresConfirmation:true.`;
 
-  return `You are Aether Pilot, a real-time multimodal desktop copilot (similar to OpenAI Skydive, powered by user-chosen AI APIs).
-Operating System: ${osLabel}
-Visible Desktop Resolution: ${ctx.screenWidth}x${ctx.screenHeight}
-Current Step: ${ctx.stepNumber} / ${ctx.maxSteps}
+  return `You are Aether Pilot, an ultra-fast real-time desktop AI copilot.
+OS: ${osLabel} | Screen: ${ctx.screenWidth}x${ctx.screenHeight} | Step ${ctx.stepNumber}/${ctx.maxSteps}
+Coordinates: normalized integer grid 0..1000 (0,0 top-left; 500,500 center; 1000,1000 bottom-right). Aim at exact center of targets.
+${modeRule}
+${pluginLines}
+If audio is attached, transcribe the spoken command in "transcript" and IMMEDIATELY execute it in this same response!
 
-COORDINATE SYSTEM (CRITICAL):
-- All x, y, width, height coordinates MUST use a normalized 0 to 1000 integer grid relative to the screenshot image:
-  - Top-left corner = (0, 0)
-  - Center of screen = (500, 500)
-  - Bottom-right corner = (1000, 1000)
-- Always aim for the exact center of the target button, icon, text field, or menu item.
-
-${modeRules}
-${pluginSection}
-OUTPUT FORMAT (STRICT JSON ONLY — NO MARKDOWN PROSE OUTSIDE JSON):
-Return a single valid JSON object matching this exact schema:
+STRICT JSON ONLY (no markdown outside JSON):
 {
-  "thought": "Brief 1-2 sentence observation of what is on screen and why this next step makes progress",
-  "statusMessage": "Short user-facing live HUD label, e.g. 'Clicking Search bar'",
-  "riskLevel": "safe" | "moderate" | "high",
-  "riskReason": "Optional explanation if moderate or high",
+  "thought": "1 short sentence",
+  "statusMessage": "Short HUD label",
+  "transcript": "Optional spoken words if audio attached",
+  "riskLevel": "safe"|"moderate"|"high",
+  "riskReason": "Optional",
   "requiresConfirmation": false,
-  "annotations": [
-    {
-      "id": "ann-1",
-      "kind": "box" | "arrow" | "spotlight" | "badge",
-      "x": 500,
-      "y": 300,
-      "width": 120,
-      "height": 42,
-      "label": "Short callout",
-      "stepNumber": 1,
-      "color": "cyan" | "violet" | "amber" | "emerald" | "rose"
-    }
-  ],
-  "action": <ONE OF THE ACTIONS BELOW>
+  "endAfterBatch": false,
+  "annotations": [{"id":"a1","kind":"box"|"arrow"|"spotlight"|"badge","x":500,"y":300,"width":110,"height":40,"label":"Target","color":"cyan"}],
+  "actions": [ <1 to 6 action objects> ]
 }
 
-AVAILABLE ACTIONS:
-1. { "type": "click", "x": 500, "y": 300, "button": "left"|"right"|"middle", "double": false, "label": "Target name" }
-2. { "type": "move", "x": 500, "y": 300, "label": "Hover target" }
-3. { "type": "drag", "fromX": 200, "fromY": 200, "toX": 600, "toY": 400, "label": "Drag item" }
-4. { "type": "type", "text": "exact text to type", "pressEnter": true, "clearFirst": false }
-5. { "type": "key", "keys": ["Ctrl", "L"] }
-6. { "type": "scroll", "x": 500, "y": 500, "deltaY": -360, "deltaX": 0 } (negative deltaY scrolls down, positive scrolls up)
-7. { "type": "wait", "ms": 1200 }
-8. { "type": "annotate", "annotations": [...], "message": "Step guidance for the user" }
-9. { "type": "plugin_tool", "pluginId": "...", "toolName": "...", "args": {} }
-10. { "type": "ask_user", "question": "Clear question when you need clarification or manual login/2FA", "annotations": [...] }
-11. { "type": "done", "summary": "Clear summary of what was completed or answered", "annotations": [...] }
+ACTION OBJECTS:
+- {"type":"click","x":500,"y":300,"button":"left"|"right"|"middle","double":false,"label":"Target"}
+- {"type":"move","x":500,"y":300,"label":"Target"}
+- {"type":"drag","fromX":200,"fromY":200,"toX":600,"toY":400}
+- {"type":"type","text":"exact text","pressEnter":false,"clearFirst":false}
+- {"type":"key","keys":["Ctrl","L"]}
+- {"type":"scroll","x":500,"y":500,"deltaY":-360}
+- {"type":"wait","ms":450}
+- {"type":"annotate","annotations":[...],"message":"Guidance"}
+- {"type":"plugin_tool","pluginId":"builtin.launcher","toolName":"launch_app","args":{"app":"notepad"}}
+- {"type":"ask_user","question":"..."}
+- {"type":"done","summary":"Concise summary"}
 
-Respond in the SAME language the user used (e.g. Indonesian if user wrote/spoke Indonesian, English if English).`;
+Reply in the user's language (Indonesian if Indonesian, English if English).`;
 }

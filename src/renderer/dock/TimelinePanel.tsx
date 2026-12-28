@@ -99,14 +99,26 @@ export function TimelinePanel({
                   #{step.stepNumber} {step.statusMessage}
                 </span>
               </div>
-              <span className="flex items-center gap-1 rounded-md bg-white/8 px-1.5 py-0.5 text-[10px] font-medium text-slate-300">
-                {step.action.type === 'plugin_tool' ? (
-                  <Plug className="h-2.5 w-2.5 text-purple-300" />
-                ) : (
-                  <MousePointerClick className="h-2.5 w-2.5 text-sky-300" />
+              <div className="flex items-center gap-1.5">
+                {step.actionCount && step.actionCount > 1 && (
+                  <span className="rounded-md bg-amber-400/20 px-1.5 py-0.5 text-[10px] font-bold text-amber-200">
+                    {step.actionCount}× burst
+                  </span>
                 )}
-                {step.action.type}
-              </span>
+                {step.latencyMs !== undefined && (
+                  <span className="rounded-md bg-white/6 px-1.5 py-0.5 font-mono text-[10px] text-slate-400">
+                    {step.latencyMs}ms
+                  </span>
+                )}
+                <span className="flex items-center gap-1 rounded-md bg-white/8 px-1.5 py-0.5 text-[10px] font-medium text-slate-300">
+                  {step.action.type === 'plugin_tool' ? (
+                    <Plug className="h-2.5 w-2.5 text-purple-300" />
+                  ) : (
+                    <MousePointerClick className="h-2.5 w-2.5 text-sky-300" />
+                  )}
+                  {step.action.type}
+                </span>
+              </div>
             </div>
             <p className="mt-1 pl-5 text-[11px] leading-relaxed text-slate-400">{step.thought}</p>
             {(step.resultSummary || step.error) && (

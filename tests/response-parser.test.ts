@@ -61,4 +61,26 @@ describe('parseAgentPlanResponse', () => {
       expect(plan.action.summary).toContain('port 3000');
     }
   });
+
+  it('parses multi-action Skydive bursts, transcript, and endAfterBatch', () => {
+    const raw = JSON.stringify({
+      thought: 'Launch Notepad and type note in one burst.',
+      statusMessage: 'Opening Notepad & typing',
+      transcript: 'Buka Notepad dan tulis halo dunia',
+      riskLevel: 'safe',
+      endAfterBatch: true,
+      actions: [
+        { type: 'plugin_tool', pluginId: 'builtin.launcher', toolName: 'launch_app', args: { app: 'notepad' } },
+        { type: 'wait', ms: 400 },
+        { type: 'type', text: 'halo dunia', pressEnter: false }
+      ]
+    });
+
+    const plan = parseAgentPlanResponse(raw, 'autopilot');
+    expect(plan.transcript).toBe('Buka Notepad dan tulis halo dunia');
+    expect(plan.endAfterBatch).toBe(true);
+    expect(plan.actions?.length).toBe(3);
+    expect(plan.actions?.[0].type).toBe('plugin_tool');
+    expect(plan.actions?.[2].type).toBe('type');
+  });
 });

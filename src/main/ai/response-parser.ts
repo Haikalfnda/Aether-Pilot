@@ -13,14 +13,12 @@ function extractJsonObject(rawText: string): unknown {
     throw new Error('AI provider returned an empty response.');
   }
 
-  // 1. Direct parse
   try {
     return JSON.parse(trimmed);
   } catch {
     // continue
   }
 
-  // 2. Markdown ```json ... ``` fence
   const fenceMatch = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
   if (fenceMatch?.[1]) {
     try {
@@ -30,7 +28,6 @@ function extractJsonObject(rawText: string): unknown {
     }
   }
 
-  // 3. Balanced outer brace scan
   const start = trimmed.indexOf('{');
   const end = trimmed.lastIndexOf('}');
   if (start !== -1 && end > start) {
@@ -93,8 +90,7 @@ function normalizeAction(raw: unknown, fallbackAnnotations: ScreenAnnotation[]):
         type: 'click',
         x: Math.round(clampNormalized(Number(obj.x ?? 500))),
         y: Math.round(clampNormalized(Number(obj.y ?? 500))),
-        button:
-          obj.button === 'right' || obj.button === 'middle' ? obj.button : 'left',
+        button: obj.button === 'right' || obj.button === 'middle' ? obj.button : 'left',
         double: Boolean(obj.double),
         label: typeof obj.label === 'string' ? obj.label : undefined
       };
@@ -141,7 +137,7 @@ function normalizeAction(raw: unknown, fallbackAnnotations: ScreenAnnotation[]):
     case 'wait':
       return {
         type: 'wait',
-        ms: Math.max(200, Math.min(10000, Number(obj.ms ?? 1000)))
+        ms: Math.max(100, Math.min(8000, Number(obj.ms ?? 400)))
       };
     case 'annotate':
       return {
@@ -175,20 +171,12 @@ function normalizeAction(raw: unknown, fallbackAnnotations: ScreenAnnotation[]):
   }
 }
 
-export function parseAgentPlanResponse(
-  rawText: string,
-  mode: AgentMode = 'autopilot'
-): AgentPlanResponse {
-  const parsed = extractJsonObject(rawText);
-  if (!parsed || typeof parsed !== 'object') {
-    throw new Error('Parsed AI response is not an object.');
-  }
-
-  const obj = parsed as Record<string, unknown>;
-  const annotations = normalizeAnnotations(obj.annotations);
-  let action = normalizeAction(obj.action, annotations);
-
-  // Enforce non-interactive guard in Guide / Ask modes even if a model attempts to click/type
+function enforceModeGuard(
+  action: AgentAction,
+  mode: AgentMode,
+  annotations: ScreenAnnotation[],
+  obj: Record<string, unknown>
+): AgentAction {
   if (mode === 'guide' && !['annotate', 'ask_user', 'done'].includes(action.type)) {
     const derivedAnnotations: ScreenAnnotation[] =
       annotations.length > 0
@@ -211,18 +199,50 @@ export function parseAgentPlanResponse(
               }
             ]
           : [];
-    action = {
+    return {
       type: 'annotate',
       annotations: derivedAnnotations,
       message: String(obj.statusMessage || obj.thought || 'Follow the highlighted element on screen.')
     };
-  } else if (mode === 'ask' && action.type !== 'done' && action.type !== 'ask_user') {
-    action = {
+  }
+
+  if (mode === 'ask' && action.type !== 'done' && action.type !== 'ask_user') {
+    return {
       type: 'done',
       summary: String(obj.thought || obj.statusMessage || 'Analyzed current screen.'),
       annotations
     };
   }
+
+  return action;
+}
+
+export function parseAgentPlanResponse(
+  rawText: string,
+  mode: AgentMode = 'autopilot'
+): AgentPlanResponse {
+  const parsed = extractJsonObject(rawText);
+  if (!parsed || typeof parsed !== 'object') {
+    throw new Error('Parsed AI response is not an object.');
+  }
+
+  const obj = parsed as Record<string, unknown>;
+  const annotations = normalizeAnnotations(obj.annotations);
+
+  let rawActions: unknown[] = [];
+  if (Array.isArray(obj.actions) && obj.actions.length > 0) {
+    rawActions = obj.actions.slice(0, 8);
+  } else if (obj.action) {
+    rawActions = [obj.action];
+  }
+
+  const normalizedList = (rawActions.length > 0 ? rawActions : [null]).map((item) =>
+    enforceModeGuard(normalizeAction(item, annotations), mode, annotations, obj)
+  );
+
+  // In non-autopilot modes only keep 1 action
+  const actions = mode === 'autopilot' ? normalizedList : [normalizedList[0]];
+  const primaryAction = actions[0];
 
   const riskRaw = String(obj.riskLevel || 'safe').toLowerCase();
   const riskLevel: RiskLevel =
@@ -230,11 +250,14 @@ export function parseAgentPlanResponse(
 
   return {
     thought: String(obj.thought || 'Inspecting desktop screen.'),
-    statusMessage: String(obj.statusMessage || 'Working...'),
+    statusMessage: String(obj.statusMessage || 'Executing...'),
+    transcript: typeof obj.transcript === 'string' && obj.transcript.trim() ? obj.transcript.trim() : undefined,
     riskLevel,
     riskReason: typeof obj.riskReason === 'string' ? obj.riskReason : undefined,
     requiresConfirmation: Boolean(obj.requiresConfirmation),
+    endAfterBatch: Boolean(obj.endAfterBatch),
     annotations,
-    action
+    action: primaryAction,
+    actions
   };
 }

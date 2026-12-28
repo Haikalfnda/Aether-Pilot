@@ -9,12 +9,12 @@ import type { ExecutionSpeed } from '../shared/types';
 function speedToDurationMs(speed: ExecutionSpeed): number {
   switch (speed) {
     case 'careful':
-      return 340;
+      return 260;
     case 'turbo':
-      return 70;
+      return 50;
     case 'balanced':
     default:
-      return 175;
+      return 115;
   }
 }
 
