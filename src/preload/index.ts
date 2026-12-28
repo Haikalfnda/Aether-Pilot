@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import { IPC, type AetherBridgeAPI, type StartAgentRequest } from '../shared/protocol';
-import type { AgentRunState, AppSettings, OverlayState } from '../shared/types';
+import type { AgentRunState, AppSettings, LiveSessionState, OverlayState } from '../shared/types';
 
 const api: AetherBridgeAPI = {
   getSettings: () => ipcRenderer.invoke(IPC.GET_SETTINGS),
@@ -10,9 +10,8 @@ const api: AetherBridgeAPI = {
   fetchLiveModels: (providerId: string) => ipcRenderer.invoke(IPC.LIST_PROVIDER_MODELS, providerId),
   getDisplays: () => ipcRenderer.invoke(IPC.GET_DISPLAYS),
   getScreenSource: () => ipcRenderer.invoke(IPC.GET_SCREEN_SOURCE),
-  precaptureScreen: () => ipcRenderer.invoke(IPC.PRECAPTURE_SCREEN),
-  onLiveFrameRequest: (cb: (requestId: string) => void) => {
-    const listener = (_evt: Electron.IpcRendererEvent, requestId: string) => cb(requestId);
+  onLiveFrameRequest: (cb: (requestId: string, displayId: number) => void) => {
+    const listener = (_evt: Electron.IpcRendererEvent, requestId: string, displayId: number) => cb(requestId, displayId);
     ipcRenderer.on(IPC.CAPTURE_LIVE_FRAME_REQ, listener);
     return () => ipcRenderer.off(IPC.CAPTURE_LIVE_FRAME_REQ, listener);
   },
@@ -33,6 +32,23 @@ const api: AetherBridgeAPI = {
     ipcRenderer.on(IPC.AGENT_STATE_EVENT, listener);
     return () => ipcRenderer.off(IPC.AGENT_STATE_EVENT, listener);
   },
+
+  startLiveSession: () => ipcRenderer.invoke(IPC.LIVE_START),
+  stopLiveSession: () => ipcRenderer.invoke(IPC.LIVE_STOP),
+  sendLiveAudioChunk: (pcmBase64: string) => ipcRenderer.send(IPC.LIVE_AUDIO_CHUNK, pcmBase64),
+  sendLiveVideoFrame: (jpegBase64: string) => ipcRenderer.send(IPC.LIVE_VIDEO_FRAME, jpegBase64),
+  sendLiveText: (text: string, jpegBase64?: string) =>
+    ipcRenderer.invoke(IPC.LIVE_SEND_TEXT, text, jpegBase64),
+  getLiveState: () => ipcRenderer.invoke(IPC.LIVE_GET_STATE),
+  onLiveState: (cb: (state: LiveSessionState) => void) => {
+    const listener = (_evt: Electron.IpcRendererEvent, state: LiveSessionState) => cb(state);
+    ipcRenderer.on(IPC.LIVE_STATE_EVENT, listener);
+    return () => ipcRenderer.off(IPC.LIVE_STATE_EVENT, listener);
+  },
+
+  listWorkflows: () => ipcRenderer.invoke(IPC.WORKFLOWS_LIST),
+  saveWorkflow: (name: string, steps: string[]) => ipcRenderer.invoke(IPC.WORKFLOWS_SAVE, name, steps),
+  deleteWorkflow: (name: string) => ipcRenderer.invoke(IPC.WORKFLOWS_DELETE, name),
 
   onOverlayState: (cb: (state: OverlayState) => void) => {
     const listener = (_evt: Electron.IpcRendererEvent, state: OverlayState) => cb(state);

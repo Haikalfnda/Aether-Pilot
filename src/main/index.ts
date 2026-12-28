@@ -10,6 +10,7 @@ import {
   ipcMain,
   Menu,
   nativeImage,
+  screen,
   session,
   shell,
   Tray
@@ -17,11 +18,13 @@ import {
 import { IPC, type ScreenSourceInfo, type StartAgentRequest } from '../shared/protocol';
 import type { AppSettings } from '../shared/types';
 import { AgentEngine } from './agent/agent-engine';
+import { WorkflowStore } from './agent/workflows';
+import { LiveSessionManager } from './ai/live-session';
 import { AIRouter } from './ai/router';
 import { ConfigStore } from './config-store';
 import { DesktopController } from './desktop-control';
 import { PluginManager } from './plugins/plugin-manager';
-import { listDisplays, precaptureScreen, resolveDisplay } from './screen-capture';
+import { listDisplays, matchScreenSource, resolveDisplay } from './screen-capture';
 import {
   createDockWindow,
   createOverlayWindow,
@@ -34,6 +37,7 @@ let overlayWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let desktopController: DesktopController | null = null;
 let agentEngine: AgentEngine | null = null;
+let liveSession: LiveSessionManager | null = null;
 
 const pendingLiveFrames = new Map<string, (frame: string | null) => void>();
 
@@ -49,9 +53,9 @@ function resolveAssetPath(filename: string): string {
   return candidates[0];
 }
 
-function toggleDockVisibility(): void {
+function toggleDockVisibility(focusIfVisible = false): void {
   if (!dockWindow || dockWindow.isDestroyed()) return;
-  if (dockWindow.isVisible()) {
+  if (dockWindow.isVisible() && (!focusIfVisible || dockWindow.isFocused())) {
     dockWindow.hide();
   } else {
     dockWindow.show();
@@ -91,12 +95,15 @@ function setupTray(iconPath: string): void {
 
 function registerHotkeys(toggleShortcut: string): void {
   globalShortcut.unregisterAll();
-  try {
-    globalShortcut.register(toggleShortcut || 'CommandOrControl+Shift+Space', () => {
-      toggleDockVisibility();
-    });
-  } catch {
-    globalShortcut.register('Alt+Space', () => toggleDockVisibility());
+  for (const key of new Set([toggleShortcut, 'CommandOrControl+Shift+Space', 'CommandOrControl+Alt+Space'])) {
+    try {
+      if (key && globalShortcut.register(key, () => toggleDockVisibility(true))) {
+        tray?.setToolTip(`Aether Pilot · ${key}`);
+        break;
+      }
+    } catch {
+      // Invalid accelerator or already in use. Try the next shortcut.
+    }
   }
 
   try {
@@ -120,7 +127,7 @@ function setupMediaPermissions(): void {
   });
 }
 
-function requestLiveFrameFromDock(timeoutMs = 350): Promise<string | null> {
+function requestLiveFrameFromDock(displayId: number, timeoutMs = 160): Promise<string | null> {
   if (!dockWindow || dockWindow.isDestroyed()) return Promise.resolve(null);
   const reqId = crypto.randomUUID();
   return new Promise<string | null>((resolve) => {
@@ -135,30 +142,32 @@ function requestLiveFrameFromDock(timeoutMs = 350): Promise<string | null> {
       resolve(frame);
     });
 
-    dockWindow!.webContents.send(IPC.CAPTURE_LIVE_FRAME_REQ, reqId);
+    dockWindow!.webContents.send(IPC.CAPTURE_LIVE_FRAME_REQ, reqId, displayId);
   });
 }
 
+// Reuse only the source identifier on reopen. No captured pixels are cached.
+let lastSource: ScreenSourceInfo | null = null;
+
 async function resolveScreenSource(targetDisplayId?: number): Promise<ScreenSourceInfo | null> {
   const display = resolveDisplay(targetDisplayId);
+  if (targetDisplayId != null && targetDisplayId !== display.id) return null;
+  if (lastSource?.displayId === display.id) return lastSource;
   const sources = await desktopCapturer.getSources({
     types: ['screen'],
-    thumbnailSize: { width: 1, height: 1 },
+    thumbnailSize: { width: 0, height: 0 },
     fetchWindowIcons: false
   });
-  if (sources.length === 0) return null;
-  const targetStr = String(display.id);
-  const matched =
-    sources.find((s) => s.display_id === targetStr) ||
-    sources.find((s) => s.id.includes(':0:')) ||
-    sources[0];
+  const matched = matchScreenSource(sources, display.id);
+  if (!matched) return null;
 
-  return {
+  lastSource = {
     sourceId: matched.id,
     displayId: display.id,
     width: display.bounds.width,
     height: display.bounds.height
   };
+  return lastSource;
 }
 
 async function bootstrap(): Promise<void> {
@@ -168,6 +177,7 @@ async function bootstrap(): Promise<void> {
   const settings = configStore.getSettings();
   const pluginsDir = path.join(app.getPath('userData'), 'plugins');
   const pluginManager = new PluginManager(pluginsDir, settings.enabledPlugins);
+  const workflowStore = new WorkflowStore(app.getPath('userData'));
   const aiRouter = new AIRouter(configStore, pluginManager);
   desktopController = new DesktopController(app.getPath('userData'));
 
@@ -193,6 +203,9 @@ async function bootstrap(): Promise<void> {
     pluginManager,
     (runState) => {
       if (dockWindow && !dockWindow.isDestroyed()) {
+        if (runState.status === 'awaiting_approval' || runState.status === 'paused') {
+          if (!dockWindow.isVisible()) dockWindow.showInactive();
+        }
         dockWindow.webContents.send(IPC.AGENT_STATE_EVENT, runState);
       }
     },
@@ -201,9 +214,43 @@ async function bootstrap(): Promise<void> {
         overlayWindow.webContents.send(IPC.OVERLAY_STATE_EVENT, overlayState);
       }
     },
-    () => requestLiveFrameFromDock()
+    requestLiveFrameFromDock,
+    () => {
+      if (dockWindow?.isFocused()) dockWindow.blur();
+    },
+    workflowStore
   );
 
+  liveSession = new LiveSessionManager(
+    configStore,
+    aiRouter,
+    pluginManager,
+    {
+      executeLiveBurst: (params) => agentEngine!.executeLiveBurst(params),
+      grabCurrentFrame: () => agentEngine!.grabCurrentFrameForLive(),
+      clearOverlay: () => agentEngine!.clearOverlay()
+    },
+    (liveState) => {
+      if (dockWindow && !dockWindow.isDestroyed()) {
+        dockWindow.webContents.send(IPC.LIVE_STATE_EVENT, liveState);
+      }
+    }
+  );
+
+  desktopController.onDoubleEscape(() => {
+    if (liveSession && liveSession.getState().status !== 'disconnected') {
+      liveSession.stop();
+    }
+  });
+
+  const refreshDisplay = () => {
+    lastSource = null;
+    const current = configStore.getSettings();
+    syncOverlayBounds(overlayWindow, current.targetDisplayId, current.hideHudFromVision);
+  };
+  screen.on('display-added', refreshDisplay);
+  screen.on('display-removed', refreshDisplay);
+  screen.on('display-metrics-changed', refreshDisplay);
   setupTray(iconPath);
   registerHotkeys(settings.hotkeyToggle);
 
@@ -223,12 +270,14 @@ async function bootstrap(): Promise<void> {
   ipcMain.handle(IPC.GET_SETTINGS, () => configStore.getSettings());
   ipcMain.handle(IPC.SAVE_SETTINGS, (_evt, partial: Partial<AppSettings>) => {
     const updated = configStore.updateSettings(partial);
-    pluginManager.setEnabledMap(updated.enabledPlugins);
-    syncOverlayBounds(overlayWindow, updated.targetDisplayId, updated.hideHudFromVision);
-    try {
-      dockWindow?.setContentProtection(updated.hideHudFromVision);
-    } catch {
-      // ignore
+    if (partial.enabledPlugins) pluginManager.setEnabledMap(updated.enabledPlugins);
+    if ('targetDisplayId' in partial || 'hideHudFromVision' in partial) {
+      syncOverlayBounds(overlayWindow, updated.targetDisplayId, updated.hideHudFromVision);
+      try {
+        dockWindow?.setContentProtection(updated.hideHudFromVision);
+      } catch {
+        // Content protection is not supported by every window manager.
+      }
     }
     if (partial.hotkeyToggle) {
       registerHotkeys(updated.hotkeyToggle);
@@ -247,12 +296,9 @@ async function bootstrap(): Promise<void> {
   ipcMain.handle(IPC.GET_SCREEN_SOURCE, () =>
     resolveScreenSource(configStore.getSettings().targetDisplayId)
   );
-  ipcMain.handle(IPC.PRECAPTURE_SCREEN, () => {
-    precaptureScreen(configStore.getSettings().targetDisplayId);
-  });
 
   ipcMain.handle(IPC.AGENT_START, (_evt, req: StartAgentRequest) => {
-    void agentEngine?.start(req.goal, req.mode, req.audio, req.liveFrameBase64);
+    void agentEngine?.start(req.goal, req.mode, req.audio);
   });
   ipcMain.handle(IPC.AGENT_STOP, (_evt, reason?: string) => {
     agentEngine?.stop(reason);
@@ -270,6 +316,28 @@ async function bootstrap(): Promise<void> {
     agentEngine?.replyToAgent(message);
   });
   ipcMain.handle(IPC.AGENT_GET_STATE, () => agentEngine?.getRunState());
+
+  ipcMain.handle(IPC.LIVE_START, () => liveSession?.start());
+  ipcMain.handle(IPC.LIVE_STOP, () => {
+    liveSession?.stop();
+    agentEngine?.stop('Live session stopped.');
+  });
+  ipcMain.on(IPC.LIVE_AUDIO_CHUNK, (_evt, pcmBase64: string) => {
+    liveSession?.sendAudioChunk(pcmBase64);
+  });
+  ipcMain.on(IPC.LIVE_VIDEO_FRAME, (_evt, jpegBase64: string) => {
+    liveSession?.sendVideoFrame(jpegBase64);
+  });
+  ipcMain.handle(IPC.LIVE_SEND_TEXT, (_evt, text: string, jpegBase64?: string) =>
+    liveSession?.sendText(text, jpegBase64)
+  );
+  ipcMain.handle(IPC.LIVE_GET_STATE, () => liveSession?.getState());
+
+  ipcMain.handle(IPC.WORKFLOWS_LIST, () => workflowStore.list());
+  ipcMain.handle(IPC.WORKFLOWS_SAVE, (_evt, name: string, steps: string[]) =>
+    workflowStore.save(name, steps)
+  );
+  ipcMain.handle(IPC.WORKFLOWS_DELETE, (_evt, name: string) => workflowStore.remove(name));
 
   ipcMain.handle(IPC.OVERLAY_CLEAR, () => agentEngine?.clearOverlay());
   ipcMain.handle(IPC.OVERLAY_DEMO_PULSE, () => agentEngine?.previewOverlayDemo());
@@ -348,6 +416,7 @@ if (!singleLock) {
   });
 
   app.on('will-quit', () => {
+    liveSession?.stop();
     globalShortcut.unregisterAll();
     desktopController?.dispose();
   });

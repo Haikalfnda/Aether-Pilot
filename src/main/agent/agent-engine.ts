@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { shell } from 'electron';
 import type {
   AgentAction,
   AgentMode,
@@ -7,7 +8,8 @@ import type {
   ExecutionSpeed,
   OverlayState,
   RunStep,
-  ScreenAnnotation
+  ScreenAnnotation,
+  UIControlTarget
 } from '../../shared/types';
 import type { HistorySummaryItem } from '../ai/adapter';
 import { buildSystemPrompt } from '../ai/prompt-builder';
@@ -15,8 +17,11 @@ import type { AIRouter } from '../ai/router';
 import type { ConfigStore } from '../config-store';
 import type { DesktopController } from '../desktop-control';
 import type { PluginManager } from '../plugins/plugin-manager';
-import { captureScreen, invalidateCachedScreen, resolveDisplay } from '../screen-capture';
+import { captureScreen, resolveDisplay } from '../screen-capture';
+import { matchLocalCommand, type LocalCommand } from './local-commands';
+import { quickLaunch } from './quick-launch';
 import { evaluateActionSafety } from './safety-guard';
+import type { WorkflowStore } from './workflows';
 
 function delayMs(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
@@ -24,15 +29,13 @@ function delayMs(ms: number, signal?: AbortSignal): Promise<void> {
       resolve();
       return;
     }
-    const timer = setTimeout(resolve, ms);
-    signal?.addEventListener(
-      'abort',
-      () => {
-        clearTimeout(timer);
-        resolve();
-      },
-      { once: true }
-    );
+    const finish = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', finish);
+      resolve();
+    };
+    const timer = setTimeout(finish, ms);
+    signal?.addEventListener('abort', finish, { once: true });
   });
 }
 
@@ -115,6 +118,7 @@ export class AgentEngine {
   private replyResolver: ((reply: string) => void) | null = null;
   private isPaused = false;
   private clickSeq = 0;
+  private lastScannedControls: UIControlTarget[] = [];
 
   constructor(
     private configStore: ConfigStore,
@@ -123,7 +127,9 @@ export class AgentEngine {
     private pluginManager: PluginManager,
     private onRunStateChange: (state: AgentRunState) => void,
     private onOverlayStateChange: (state: OverlayState) => void,
-    private requestLiveFrame?: () => Promise<string | null>
+    private requestLiveFrame?: (displayId: number) => Promise<string | null>,
+    private releaseKeyboardFocus?: () => void,
+    private workflowStore?: WorkflowStore
   ) {
     this.desktop.onDoubleEscape(() => {
       if (this.isActive()) {
@@ -240,6 +246,7 @@ export class AgentEngine {
       this.runState = {
         ...this.runState,
         status: 'stopped',
+        awaitingReply: false,
         pendingApproval: undefined,
         finalMessage: reason
       };
@@ -271,7 +278,7 @@ export class AgentEngine {
   }
 
   resume(): void {
-    if (!this.isPaused && this.runState.status !== 'paused') return;
+    if (!this.isPaused) return;
     this.isPaused = false;
     this.runState = {
       ...this.runState,
@@ -304,18 +311,18 @@ export class AgentEngine {
   }
 
   replyToAgent(message: string): void {
+    if (!message.trim()) return;
     if (this.replyResolver) {
       const resolve = this.replyResolver;
       this.replyResolver = null;
       this.runState = {
         ...this.runState,
         status: 'running',
+        awaitingReply: false,
         finalMessage: undefined
       };
       this.emitRun();
       resolve(message);
-    } else if (this.isPaused) {
-      this.resume();
     }
   }
 
@@ -375,6 +382,7 @@ export class AgentEngine {
     this.runState = {
       ...this.runState,
       status: 'paused',
+      awaitingReply: true,
       finalMessage: question
     };
     this.emitRun();
@@ -394,47 +402,349 @@ export class AgentEngine {
     });
   }
 
-  private async grabFastFrame(
-    targetDisplayId: number | undefined,
-    preCapturedBase64?: string,
-    allowCachedFallback = false
-  ): Promise<{
-    base64Jpeg: string;
-    mimeType: 'image/jpeg';
-    display: ReturnType<typeof resolveDisplay>;
-  }> {
+  private async grabFastFrame(targetDisplayId: number | undefined, live: boolean) {
     const display = resolveDisplay(targetDisplayId);
+    if (live && this.requestLiveFrame && (targetDisplayId == null || targetDisplayId === display.id)) {
+      const jpeg = await this.requestLiveFrame(display.id).catch(() => null);
+      if (jpeg) return { base64Jpeg: jpeg, mimeType: 'image/jpeg', display };
+    }
+    return captureScreen(targetDisplayId);
+  }
 
-    // 1. Instant 0ms frame passed directly from Dock's live video stream on Step 1
-    if (preCapturedBase64) {
-      return { base64Jpeg: preCapturedBase64, mimeType: 'image/jpeg', display };
+  async grabCurrentFrameForLive(): Promise<string | null> {
+    const settings = this.configStore.getSettings();
+    try {
+      const shot = await this.grabFastFrame(settings.targetDisplayId, true);
+      return shot.base64Jpeg;
+    } catch {
+      return null;
+    }
+  }
+
+  async executeLiveBurst(params: {
+    statusMessage: string;
+    actions: AgentAction[];
+    annotations: ScreenAnnotation[];
+  }): Promise<{ summary: string; stopped?: boolean }> {
+    const settings = this.configStore.getSettings();
+    const display = resolveDisplay(settings.targetDisplayId);
+    const controller = new AbortController();
+    this.abortController = controller;
+
+    this.emitOverlay({
+      active: true,
+      status: 'running',
+      mode: settings.mode,
+      statusText: params.statusMessage,
+      stepText: 'Live Session',
+      annotations: params.annotations
+    });
+
+    const summaries: string[] = [];
+    await this.desktop.warmup();
+
+    for (const act of params.actions) {
+      if (controller.signal.aborted) {
+        return { summary: 'Stopped by user.', stopped: true };
+      }
+
+      const pluginToolSchema =
+        act.type === 'plugin_tool'
+          ? this.pluginManager.getToolSchema(act.pluginId, act.toolName)
+          : undefined;
+
+      const safety = evaluateActionSafety(
+        {
+          thought: params.statusMessage,
+          statusMessage: params.statusMessage,
+          riskLevel: 'safe',
+          action: act
+        },
+        { confirmSensitiveActions: settings.confirmSensitiveActions, pluginToolSchema }
+      );
+
+      if (safety.requiresApproval) {
+        const approvalId = `live-appr-${Date.now()}`;
+        const approved = await this.waitForApproval(
+          approvalId,
+          1,
+          act,
+          safety.riskLevel,
+          `${params.statusMessage} (${summarizeAction(act)})`,
+          safety.reason,
+          controller.signal
+        );
+        if (!approved) {
+          return { summary: 'User denied sensitive action.', stopped: true };
+        }
+      }
+
+      if (act.type === 'annotate') {
+        this.emitOverlay({ annotations: act.annotations });
+        summaries.push('Highlighted target on screen.');
+        continue;
+      }
+
+      if (act.type === 'type' || act.type === 'key' || act.type === 'click' || act.type === 'scroll') {
+        this.releaseKeyboardFocus?.();
+      }
+
+      const res = await this.executeDesktopOrPluginAction(
+        act,
+        display,
+        settings.speed,
+        settings.detectMouseTakeover,
+        controller.signal
+      );
+      if (res.takeover) {
+        this.pause('User took over mouse control.');
+        return { summary: 'Paused: user moved mouse.', stopped: true };
+      }
+      summaries.push(res.message);
     }
 
-    // 2. Ultra-fast (~6ms) frame pulled from Dock's continuous live desktop MediaStream
-    if (this.requestLiveFrame) {
-      try {
-        const liveB64 = await this.requestLiveFrame();
-        if (liveB64) {
-          return { base64Jpeg: liveB64, mimeType: 'image/jpeg', display };
+    this.emitOverlay({
+      active: params.annotations.length > 0,
+      status: 'completed',
+      statusText: params.statusMessage,
+      cursor: { ...this.overlayState.cursor, visible: false, clicking: false }
+    });
+    return { summary: summaries.join(' -> ') || 'Completed.' };
+  }
+
+  private async tryExecuteLocalCommand(
+    cmd: LocalCommand,
+    rawGoal: string,
+    mode: AgentMode
+  ): Promise<boolean> {
+    const settings = this.configStore.getSettings();
+    const display = resolveDisplay(settings.targetDisplayId);
+    const t0 = Date.now();
+    let resultText = '';
+    let overlayAnnotations: ScreenAnnotation[] = [];
+
+    switch (cmd.kind) {
+      case 'clear_overlay':
+        this.clearOverlay();
+        resultText = 'Cleared screen overlay.';
+        break;
+
+      case 'label':
+        overlayAnnotations = [
+          {
+            id: `lbl-${Date.now()}`,
+            kind: 'badge',
+            x: 500,
+            y: 380,
+            label: cmd.text,
+            color: 'cyan'
+          }
+        ];
+        resultText = `Displayed label "${cmd.text}" on screen.`;
+        break;
+
+      case 'show_numbers': {
+        this.releaseKeyboardFocus?.();
+        await delayMs(60);
+        await this.desktop.warmup();
+        const controls = await this.desktop.scanActiveControls(display);
+        this.lastScannedControls = controls;
+        if (controls.length === 0) {
+          resultText =
+            'No clickable controls found in the active window (focus a window first, then try "show numbers").';
+        } else {
+          overlayAnnotations = controls.slice(0, 35).map((c) => ({
+            id: `num-${c.index}`,
+            kind: 'badge',
+            x: c.x,
+            y: c.y,
+            stepNumber: c.index,
+            label: c.name ? c.name.slice(0, 18) : c.role,
+            color: 'cyan'
+          }));
+          resultText = `Labeled ${overlayAnnotations.length} controls. Type or say "click 1" (or "klik 1").`;
         }
-      } catch {
-        // fallback below
+        break;
+      }
+
+      case 'click_number': {
+        const target = this.lastScannedControls.find((c) => c.index === cmd.index);
+        if (!target) {
+          resultText = `Control #${cmd.index} not found. Run "show numbers" first.`;
+        } else {
+          this.releaseKeyboardFocus?.();
+          await this.desktop.warmup();
+          this.clickSeq += 1;
+          this.emitOverlay({
+            active: true,
+            status: 'running',
+            mode,
+            statusText: `Clicking #${target.index} ${target.name || target.role}`,
+            cursor: {
+              x: target.x,
+              y: target.y,
+              visible: true,
+              clicking: true,
+              clickSeq: this.clickSeq,
+              label: `#${target.index}`
+            }
+          });
+          await this.desktop.clickNormalized(target.x, target.y, display, {
+            button: cmd.button,
+            double: cmd.double,
+            speed: settings.speed,
+            detectTakeover: false
+          });
+          resultText = `Clicked #${target.index} (${target.name || target.role}).`;
+        }
+        break;
+      }
+
+      case 'point_control': {
+        this.releaseKeyboardFocus?.();
+        await delayMs(40);
+        await this.desktop.warmup();
+        const controls = await this.desktop.scanActiveControls(display);
+        this.lastScannedControls = controls;
+        const q = cmd.query.toLowerCase();
+        const exact = controls.filter((c) => c.name.toLowerCase() === q);
+        const partial =
+          exact.length > 0 ? exact : controls.filter((c) => c.name.toLowerCase().includes(q));
+        if (partial.length === 0) {
+          return false; // Let Vision AI locate it!
+        }
+        const hit = partial[0];
+        overlayAnnotations = [
+          {
+            id: `pt-${hit.index}`,
+            kind: 'spotlight',
+            x: hit.x,
+            y: hit.y,
+            width: hit.width,
+            height: hit.height,
+            label: hit.name || hit.role,
+            color: 'cyan'
+          }
+        ];
+        resultText = `Highlighted "${hit.name}" locally via UI Automation (0 AI calls).`;
+        break;
+      }
+
+      case 'scroll':
+        this.releaseKeyboardFocus?.();
+        await this.desktop.warmup();
+        await this.desktop.scrollNormalized(500, 500, cmd.deltaY, 0, display);
+        resultText = cmd.label;
+        break;
+
+      case 'key':
+        this.releaseKeyboardFocus?.();
+        await delayMs(35);
+        await this.desktop.warmup();
+        await this.desktop.pressKeys(cmd.keys);
+        resultText = cmd.label;
+        break;
+
+      case 'type':
+        this.releaseKeyboardFocus?.();
+        await delayMs(35);
+        await this.desktop.warmup();
+        await this.desktop.typeText(cmd.text);
+        resultText = cmd.label;
+        break;
+
+      case 'open_app':
+        resultText = await this.pluginManager.executeTool('builtin.launcher', 'launch_app', {
+          app: cmd.app
+        });
+        break;
+
+      case 'open_folder':
+        await shell.openPath(cmd.folderPath);
+        resultText = cmd.label;
+        break;
+
+      case 'open_url':
+        await shell.openExternal(cmd.url);
+        resultText = cmd.label;
+        break;
+
+      case 'save_workflow':
+        if (!this.workflowStore) return false;
+        this.workflowStore.save(cmd.name, cmd.steps);
+        resultText = `Saved workflow "${cmd.name}" (${cmd.steps.length} steps). Run with "run workflow ${cmd.name}".`;
+        break;
+
+      case 'run_workflow': {
+        const wf = this.workflowStore?.find(cmd.name);
+        if (!wf) {
+          resultText = `Workflow "${cmd.name}" not found.`;
+          break;
+        }
+        const ran: string[] = [];
+        for (const stepText of wf.steps) {
+          const sub = matchLocalCommand(stepText);
+          if (sub && sub.kind !== 'run_workflow') {
+            await this.tryExecuteLocalCommand(sub, stepText, mode);
+            ran.push(stepText);
+            await delayMs(260);
+          }
+        }
+        resultText = `Ran workflow "${wf.name}": ${ran.join(' → ')}`;
+        break;
       }
     }
 
-    // 3. Fallback to Electron desktopCapturer (with rolling cache support)
-    const shot = await captureScreen(targetDisplayId, { allowCached: allowCachedFallback });
-    return { base64Jpeg: shot.base64Jpeg, mimeType: shot.mimeType, display: shot.display };
+    const elapsed = Date.now() - t0;
+    const stepRecord: RunStep = {
+      id: `local-${Date.now()}`,
+      stepNumber: 1,
+      timestamp: Date.now(),
+      thought: 'Executed locally on your computer (0 AI tokens).',
+      statusMessage: resultText,
+      action: { type: 'done', summary: resultText },
+      latencyMs: elapsed,
+      riskLevel: 'safe',
+      status: 'completed',
+      resultSummary: resultText
+    };
+
+    this.runState = {
+      runId: crypto.randomUUID(),
+      status: 'completed',
+      mode,
+      goal: rawGoal,
+      currentStep: 1,
+      maxSteps: 1,
+      providerId: 'local',
+      model: 'local-instant',
+      steps: [stepRecord],
+      finalMessage: resultText
+    };
+    this.emitRun();
+
+    this.emitOverlay({
+      active: overlayAnnotations.length > 0,
+      status: 'completed',
+      mode,
+      statusText: resultText,
+      stepText: `Local · ${elapsed}ms`,
+      cursor: { ...this.overlayState.cursor, visible: false, clicking: false },
+      annotations: overlayAnnotations
+    });
+    return true;
   }
 
-  async start(
-    goal: string,
-    mode: AgentMode,
-    audio?: AudioInputPayload,
-    liveFrameBase64?: string
-  ): Promise<void> {
-    if (this.isActive()) {
-      this.stop('Starting new command.');
+  async start(goal: string, mode: AgentMode, audio?: AudioInputPayload): Promise<void> {
+    if (this.isActive()) return;
+
+    // Zero-latency OpenSky-style local command router (runs before any AI call!)
+    if (goal.trim() && !audio && mode === 'autopilot') {
+      const localCmd = matchLocalCommand(goal);
+      if (localCmd) {
+        const handled = await this.tryExecuteLocalCommand(localCmd, goal.trim(), mode);
+        if (handled) return;
+      }
     }
 
     const settings = this.configStore.getSettings();
@@ -470,9 +780,6 @@ export class AgentEngine {
     });
 
     try {
-      // Run Win32 warmup in parallel with voice transcription / Step 1 AI call — 0ms blocking!
-      const warmupPromise = mode === 'autopilot' ? this.desktop.warmup() : Promise.resolve();
-
       let effectiveGoal = goal.trim();
       let initialAudio: AudioInputPayload | undefined;
       if (audio) {
@@ -481,6 +788,7 @@ export class AgentEngine {
           audio,
           settings.voiceLanguage
         );
+        if (signal.aborted) return;
         if (voiceResult.goalText) {
           effectiveGoal = effectiveGoal
             ? `${effectiveGoal} — ${voiceResult.goalText}`
@@ -493,6 +801,16 @@ export class AgentEngine {
 
       if (!effectiveGoal && !initialAudio) {
         throw new Error('Please type or speak a command first.');
+      }
+
+      const local = mode === 'autopilot' && !initialAudio &&
+        this.pluginManager.getToolSchema('builtin.launcher', 'launch_app')
+        ? quickLaunch(effectiveGoal, process.platform)
+        : undefined;
+      if (local) {
+        this.runState = { ...this.runState, model: 'Lokal', maxSteps: 1 };
+      } else if (resolved.def.requiresApiKey && !resolved.apiKey) {
+        throw new Error(`Tambahkan API key ${resolved.def.shortName} di Pengaturan atau pilih model lokal.`);
       }
 
       const history: HistorySummaryItem[] = [];
@@ -510,41 +828,47 @@ export class AgentEngine {
         this.emitOverlay({
           active: true,
           status: 'running',
-          statusText: stepNum === 1 ? 'Reading screen...' : `Observing (Step ${stepNum})...`,
-          stepText: `Step ${stepNum}/${this.runState.maxSteps} · ${resolved.def.shortName}`
+          statusText: local?.statusMessage ?? (stepNum === 1 ? 'Reading screen...' : `Observing (Step ${stepNum})...`),
+          stepText: `Step ${stepNum}/${this.runState.maxSteps} · ${local ? 'Lokal' : resolved.def.shortName}`
         });
 
-        const shot = await this.grabFastFrame(
-          settings.targetDisplayId,
-          stepNum === 1 ? liveFrameBase64 : undefined,
-          stepNum === 1
-        );
+        let plan = local;
+        let display = resolveDisplay(settings.targetDisplayId);
+        if (!plan) {
+          const shot = await this.grabFastFrame(settings.targetDisplayId, settings.liveVision !== false);
+          if (signal.aborted) return;
+          await this.waitIfPaused(signal);
+          if (signal.aborted) return;
+          display = shot.display;
+          this.emitOverlay({ statusText: 'Menganalisis layar…' });
+          const systemPrompt = buildSystemPrompt({
+            mode,
+            platform: process.platform,
+            screenWidth: display.bounds.width,
+            screenHeight: display.bounds.height,
+            stepNumber: stepNum,
+            maxSteps: this.runState.maxSteps,
+            pluginTools: this.pluginManager.getEnabledPluginTools()
+          });
+
+          plan = await this.aiRouter.planStep({
+            providerId: resolved.def.id,
+            systemPrompt,
+            goal: effectiveGoal,
+            mode,
+            screenshotBase64: shot.base64Jpeg,
+            screenshotMimeType: shot.mimeType,
+            history,
+            userFeedback: pendingUserFeedback,
+            audio: stepNum === 1 ? initialAudio : undefined,
+            previousInteractionId,
+            signal
+          });
+        }
+        pendingUserFeedback = undefined;
         if (signal.aborted) return;
 
-        const systemPrompt = buildSystemPrompt({
-          mode,
-          platform: process.platform,
-          screenWidth: shot.display.bounds.width,
-          screenHeight: shot.display.bounds.height,
-          stepNumber: stepNum,
-          maxSteps: this.runState.maxSteps,
-          pluginTools: this.pluginManager.getEnabledPluginTools()
-        });
-
-        const plan = await this.aiRouter.planStep({
-          providerId: resolved.def.id,
-          systemPrompt,
-          goal: effectiveGoal,
-          mode,
-          screenshotBase64: shot.base64Jpeg,
-          screenshotMimeType: shot.mimeType,
-          history,
-          userFeedback: pendingUserFeedback,
-          audio: stepNum === 1 ? initialAudio : undefined,
-          previousInteractionId,
-          signal
-        });
-        pendingUserFeedback = undefined;
+        await this.waitIfPaused(signal);
         if (signal.aborted) return;
 
         if (plan.interactionId) {
@@ -595,15 +919,13 @@ export class AgentEngine {
           annotations: stepAnnotations
         });
 
-        // Ensure Win32 driver is ready before any desktop click/type
-        await warmupPromise;
-        if (signal.aborted) return;
-
         const batchSummaries: string[] = [];
         let batchFailed = false;
         let sawTakeover = false;
 
         for (let idx = 0; idx < burst.length; idx++) {
+          if (signal.aborted) return;
+          await this.waitIfPaused(signal);
           if (signal.aborted) return;
           const act = burst[idx];
 
@@ -641,13 +963,8 @@ export class AgentEngine {
                 status: 'denied',
                 resultSummary: 'User denied sensitive action.'
               });
-              history.push({
-                stepNumber: stepNum,
-                actionSummary: summarizeAction(act),
-                result: 'DENIED by user safety confirmation.'
-              });
-              batchFailed = true;
-              break;
+              this.stop('Tindakan ditolak.');
+              return;
             }
             this.updateStep(stepRecord.id, { status: 'running' });
           }
@@ -681,6 +998,10 @@ export class AgentEngine {
             });
             const userReply = await this.waitForUserReply(act.question, stepAnnotations, signal);
             if (signal.aborted || !userReply) return;
+            // An Ask clarification needs one more screen turn for the actual answer.
+            if (mode === 'ask' && stepNum === this.runState.maxSteps && stepNum < settings.maxSteps) {
+              this.runState = { ...this.runState, maxSteps: stepNum + 1 };
+            }
             pendingUserFeedback = userReply;
             history.push({
               stepNumber: stepNum,
@@ -718,13 +1039,13 @@ export class AgentEngine {
           // Execute OS or Plugin action immediately
           const execOutcome = await this.executeDesktopOrPluginAction(
             act,
-            shot.display,
+            display,
             settings.speed,
             settings.detectMouseTakeover,
             signal
           );
 
-          invalidateCachedScreen();
+          if (signal.aborted) return;
 
           if (execOutcome.takeover) {
             sawTakeover = true;
@@ -751,6 +1072,7 @@ export class AgentEngine {
               status: 'error',
               error: execOutcome.message
             });
+            if (local) throw new Error(execOutcome.message);
             history.push({
               stepNumber: stepNum,
               actionSummary: summarizeAction(act),
@@ -765,6 +1087,9 @@ export class AgentEngine {
           }
         }
 
+        if (signal.aborted) return;
+        await this.waitIfPaused(signal);
+        if (signal.aborted) return;
         if (sawTakeover) continue;
 
         if (!batchFailed) {
@@ -798,23 +1123,12 @@ export class AgentEngine {
           }
         }
 
-        await delayMs(stepPauseForSpeed(settings.speed), signal);
+        if (stepNum < this.runState.maxSteps && !pendingUserFeedback) {
+          await delayMs(stepPauseForSpeed(settings.speed), signal);
+        }
       }
 
-      if (!signal.aborted) {
-        this.runState = {
-          ...this.runState,
-          status: 'completed',
-          finalMessage: `Reached maximum step limit (${this.runState.maxSteps}).`
-        };
-        this.emitRun();
-        this.emitOverlay({
-          active: false,
-          status: 'completed',
-          statusText: this.runState.finalMessage || '',
-          cursor: { ...this.overlayState.cursor, visible: false, clicking: false }
-        });
-      }
+      if (!signal.aborted) throw new Error(`Batas ${this.runState.maxSteps} langkah tercapai. Tugas belum dikonfirmasi selesai.`);
     } catch (err) {
       if (signal.aborted) return;
       const message = err instanceof Error ? err.message : String(err);
@@ -849,6 +1163,8 @@ export class AgentEngine {
     detectTakeover: boolean,
     signal: AbortSignal
   ): Promise<{ ok: boolean; takeover?: boolean; message: string }> {
+    // After submitting or approving from the dock, return typing to the foreground app.
+    if (action.type === 'type' || action.type === 'key') this.releaseKeyboardFocus?.();
     switch (action.type) {
       case 'move': {
         this.emitOverlay({
