@@ -1,0 +1,62 @@
+{
+  "name": "aether-pilot",
+  "version": "1.0.0",
+  "description": "Open-source Skydive-style real-time desktop AI copilot & computer-use plugin platform supporting Gemini, Claude, OpenAI, OpenRouter, Groq, Ollama, and custom AI plugins.",
+  "main": "./out/main/index.js",
+  "author": {
+    "name": "Haikalfnda",
+    "email": "haikalalfonda123@gmail.com"
+  },
+  "license": "MIT",
+  "homepage": "https://github.com/Haikalfnda/Aether-Pilot",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Haikalfnda/Aether-Pilot.git"
+  },
+  "keywords": [
+    "ai",
+    "skydive",
+    "computer-use",
+    "desktop-agent",
+    "gemini",
+    "claude",
+    "openrouter",
+    "ollama",
+    "electron",
+    "plugin-platform",
+    "aether-pilot"
+  ],
+  "scripts": {
+    "dev": "electron-vite dev",
+    "build": "electron-vite build",
+    "preview": "electron-vite preview",
+    "start": "npm run build && electron .",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "icons": "node scripts/generate-icons.mjs",
+    "dist:dir": "npm run icons && npm run build && electron-builder --dir",
+    "dist:win": "npm run icons && npm run build && electron-builder --win",
+    "dist:mac": "npm run icons && npm run build && electron-builder --mac",
+    "dist:linux": "npm run icons && npm run build && electron-builder --linux"
+  },
+  "dependencies": {
+    "lucide-react": "^0.511.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.1.0",
+    "@types/node": "^22.15.0",
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0",
+    "@vitejs/plugin-react": "^6.0.0",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "electron-vite": "^6.0.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^5.8.3",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
+  }
+}

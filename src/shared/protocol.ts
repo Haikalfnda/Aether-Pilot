@@ -1,0 +1,85 @@
+import type {
+  AgentMode,
+  AgentRunState,
+  AppSettings,
+  AudioInputPayload,
+  ConnectionTestResult,
+  DisplayInfo,
+  LoadedPluginInfo,
+  OverlayState,
+  ProviderDefinition
+} from './types';
+
+export const IPC = {
+  GET_SETTINGS: 'aether:get-settings',
+  SAVE_SETTINGS: 'aether:save-settings',
+  GET_PROVIDERS: 'aether:get-providers',
+  TEST_PROVIDER: 'aether:test-provider',
+  GET_DISPLAYS: 'aether:get-displays',
+
+  AGENT_START: 'aether:agent-start',
+  AGENT_STOP: 'aether:agent-stop',
+  AGENT_PAUSE: 'aether:agent-pause',
+  AGENT_RESUME: 'aether:agent-resume',
+  AGENT_APPROVE: 'aether:agent-approve',
+  AGENT_REPLY: 'aether:agent-reply',
+  AGENT_STATE_EVENT: 'aether:agent-state',
+  AGENT_GET_STATE: 'aether:agent-get-state',
+
+  OVERLAY_STATE_EVENT: 'aether:overlay-state',
+  OVERLAY_CLEAR: 'aether:overlay-clear',
+  OVERLAY_DEMO_PULSE: 'aether:overlay-demo',
+
+  PLUGINS_LIST: 'aether:plugins-list',
+  PLUGINS_TOGGLE: 'aether:plugins-toggle',
+  PLUGINS_RELOAD: 'aether:plugins-reload',
+  PLUGINS_IMPORT: 'aether:plugins-import',
+  PLUGINS_OPEN_DIR: 'aether:plugins-open-dir',
+
+  WINDOW_RESIZE_DOCK: 'aether:window-resize-dock',
+  WINDOW_HIDE_DOCK: 'aether:window-hide-dock',
+  OPEN_EXTERNAL: 'aether:open-external'
+} as const;
+
+export interface StartAgentRequest {
+  goal: string;
+  mode: AgentMode;
+  audio?: AudioInputPayload;
+}
+
+export interface AetherBridgeAPI {
+  getSettings(): Promise<AppSettings>;
+  saveSettings(partial: Partial<AppSettings>): Promise<AppSettings>;
+  getProviders(): Promise<ProviderDefinition[]>;
+  testProvider(providerId: string): Promise<ConnectionTestResult>;
+  getDisplays(): Promise<DisplayInfo[]>;
+
+  startAgent(req: StartAgentRequest): Promise<void>;
+  stopAgent(reason?: string): Promise<void>;
+  pauseAgent(): Promise<void>;
+  resumeAgent(): Promise<void>;
+  respondApproval(approvalId: string, approved: boolean): Promise<void>;
+  replyToAgent(message: string): Promise<void>;
+  getAgentState(): Promise<AgentRunState>;
+  onAgentState(cb: (state: AgentRunState) => void): () => void;
+
+  onOverlayState(cb: (state: OverlayState) => void): () => void;
+  clearOverlay(): Promise<void>;
+  previewOverlayDemo(): Promise<void>;
+
+  listPlugins(): Promise<LoadedPluginInfo[]>;
+  togglePlugin(pluginId: string, enabled: boolean): Promise<LoadedPluginInfo[]>;
+  reloadPlugins(): Promise<LoadedPluginInfo[]>;
+  importPluginFolder(): Promise<{ ok: boolean; message: string; plugins: LoadedPluginInfo[] }>;
+  openPluginsDirectory(): Promise<void>;
+
+  resizeDock(width: number, height: number): Promise<void>;
+  hideDock(): Promise<void>;
+  openExternal(url: string): Promise<void>;
+}
+
+declare global {
+  interface Window {
+    aether: AetherBridgeAPI;
+  }
+}

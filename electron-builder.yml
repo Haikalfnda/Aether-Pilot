@@ -1,0 +1,53 @@
+appId: com.haikalfnda.aetherpilot
+productName: Aether Pilot
+copyright: Copyright © 2026 Haikalfnda
+directories:
+  buildResources: assets
+  output: release
+files:
+  - out/**/*
+  - assets/icon.png
+  - assets/icon.ico
+  - assets/icon.svg
+  - plugins-examples/**/*
+  - package.json
+asar: true
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: portable
+      arch:
+        - x64
+  icon: assets/icon.ico
+  artifactName: Aether-Pilot-${version}-win-${arch}-${target}.${ext}
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Aether Pilot
+mac:
+  category: public.app-category.productivity
+  target:
+    - target: dmg
+      arch:
+        - arm64
+        - x64
+  icon: assets/icon.png
+  artifactName: Aether-Pilot-${version}-mac-${arch}.${ext}
+  extendInfo:
+    NSScreenCaptureUsageDescription: Aether Pilot needs Screen Recording access to see your screen and guide or automate tasks.
+    NSMicrophoneUsageDescription: Aether Pilot uses your microphone for voice commands.
+linux:
+  target:
+    - AppImage
+    - deb
+  icon: assets/icon.png
+  category: Utility
+  artifactName: Aether-Pilot-${version}-linux-${arch}.${ext}
+publish:
+  provider: github
+  owner: Haikalfnda
+  repo: Aether-Pilot
